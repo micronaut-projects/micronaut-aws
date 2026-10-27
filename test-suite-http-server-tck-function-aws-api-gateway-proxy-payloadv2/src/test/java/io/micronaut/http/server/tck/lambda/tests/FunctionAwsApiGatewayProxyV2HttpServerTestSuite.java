@@ -53,6 +53,7 @@ import org.junit.platform.suite.api.SuiteDisplayName;
     "io.micronaut.http.server.tck.tests.FilterProxyTest",                                  // proxies the request with the ProxyHttpClient to the EmbeddedServer, which a function does not have
     "io.micronaut.http.server.tck.tests.hateoas.JsonErrorTest",                            // binds the error response with the JSON codec of the HTTP client, the in-memory server under test has none
     "io.micronaut.http.server.tck.tests.hateoas.VndErrorTest",                             // binds the error response with the JSON codec of the HTTP client, the in-memory server under test has none
+    "io.micronaut.http.server.tck.tests.forms.FormsSubmissionsWithListsTest",              // replaced by FormsSubmissionsWithListsFirstValueTest, which keeps only the first value of a repeated form key
     "io.micronaut.http.server.tck.tests.forms.UploadTest",                                 // the in-memory server under test cannot encode the MultipartBody of the client into an event
 })
 @SuiteDisplayName("HTTP Server TCK for Function AWS API Gateway Proxy v2 Event model")
