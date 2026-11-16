@@ -20,14 +20,18 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayV2HTTPResponse;
 import io.micronaut.context.ApplicationContext;
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.convert.ConversionService;
+import io.micronaut.core.type.Argument;
 import io.micronaut.core.util.SupplierUtil;
 import io.micronaut.http.body.AsyncRequestBodySource;
 import io.micronaut.function.aws.proxy.ApiGatewayServletRequest;
+import io.micronaut.function.BinaryTypeConfiguration;
+import io.micronaut.http.bind.RequestBinderRegistry;
 import io.micronaut.http.body.stream.BodySizeLimits;
 import io.micronaut.http.form.MultipartReader;
+import io.micronaut.http.multipart.CompletedFileUpload;
 import io.micronaut.http.server.HttpServerConfiguration;
 import io.micronaut.http.server.binding.AsyncRequestBodyFactory;
-import io.micronaut.function.BinaryTypeConfiguration;
+import io.micronaut.http.server.binding.RequestArgumentSatisfier;
 import io.micronaut.servlet.http.BodyBuilder;
 import io.micronaut.servlet.http.ServletExchange;
 import io.micronaut.servlet.http.ServletHttpHandler;
@@ -58,6 +62,19 @@ public class APIGatewayV2HTTPEventHandler extends ServletHttpHandler<APIGatewayV
     public APIGatewayV2HTTPEventHandler(ApplicationContext applicationContext) {
         super(applicationContext, applicationContext.getBean(ConversionService.class));
         this.asyncRequestBodySource = SupplierUtil.memoized(() -> applicationContext.findBean(AsyncRequestBodyFactory.class).orElse(null));
+
+        RequestBinderRegistry registry = applicationContext.getBean(RequestArgumentSatisfier.class).getBinderRegistry();
+        var original = registry.findArgumentBinder(Argument.of(CompletedFileUpload.class)).orElse(null);
+        if (original != null && !(original instanceof LambdaCompletedFileUploadBinder)) {
+            long maxFileSize = applicationContext.getProperty("micronaut.server.multipart.max-file-size", Long.class)
+                .orElse(HttpServerConfiguration.MultipartConfiguration.DEFAULT_MAX_FILE_SIZE)
+                .longValue();
+            try {
+                registry.addArgumentBinder(new LambdaCompletedFileUploadBinder(maxFileSize, original));
+            } catch (UnsupportedOperationException ignored) {
+                // Immutable registries receive the Lambda binder through dependency injection.
+            }
+        }
     }
 
     @Override
