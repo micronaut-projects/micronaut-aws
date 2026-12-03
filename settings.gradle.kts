@@ -6,7 +6,7 @@ pluginManagement {
 }
 
 plugins {
-    id("io.micronaut.build.shared.settings") version "8.1.4"
+    id("io.micronaut.build.shared.settings") version "8.2.4"
 }
 
 // Micronaut core 5.3.0-SNAPSHOT, which carries the development-mode API, comes from the Central snapshots
