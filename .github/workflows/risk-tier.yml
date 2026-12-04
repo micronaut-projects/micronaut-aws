@@ -41,7 +41,8 @@ jobs:
       (!contains(fromJSON('["labeled","unlabeled"]'), github.event.action) ||
        startsWith(github.event.label.name, 'risk-tier: ') ||
        startsWith(github.event.label.name, 'ai-use: ') ||
-       github.event.label.name == 'type: breaking')
+       github.event.label.name == 'type: breaking' ||
+       github.event.label.name == 'type: merge-up')
     runs-on: ubuntu-latest
     permissions:
       # Reads the artifact that keeps Jev's last answer.

@@ -1369,10 +1369,14 @@ def review_rules(rules):
     skip_authors = review.get("skip_authors", [])
     if not isinstance(skip_authors, list) or not all(isinstance(login, str) for login in skip_authors):
         raise ValueError("Invalid risk tier rules: [review] skip_authors must be a list of logins")
+    skip_ai_labels = review.get("skip_ai_labels", [])
+    if not isinstance(skip_ai_labels, list) or not all(isinstance(name, str) for name in skip_ai_labels):
+        raise ValueError("Invalid risk tier rules: [review] skip_ai_labels must be a list of labels")
     return {"maintainers": [login.lower() for login in maintainers], "enforce": review.get("enforce", False),
             "ai_reviewers": [login.lower() for login in ai_reviewers],
             "require_ai_pass": review.get("require_ai_pass", False), "ai_checks": ai_checks,
-            "skip_authors": [login.lower() for login in skip_authors], "team": team}
+            "skip_authors": [login.lower() for login in skip_authors], "team": team,
+            "skip_ai_labels": [name.lower() for name in skip_ai_labels]}
 
 
 def parse_codeowners(text):
@@ -1502,8 +1506,12 @@ def run_review(args):
     approvers = {login for login, state in states.items() if state == "APPROVED" and may_approve(login)}
     blockers = {login for login, state in states.items() if state == "CHANGES_REQUESTED" and may_approve(login)}
     skipped = author in policy["skip_authors"]
+    labels = {(label.get("name") or "").lower() for label in pull_request.get("labels", [])}
     ai = None
     if skipped:
+        pass
+    elif labels & set(policy["skip_ai_labels"]):
+        # The AI reviewer skips these pull requests (such as merge-ups), so its pass is not required.
         pass
     elif author in policy["ai_reviewers"]:
         # The AI reviewer cannot review its own pull requests: its check run on the head commit gives its verdict.

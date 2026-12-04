@@ -251,11 +251,15 @@ Pull requests by the accounts in `[review] skip_authors` (micronaut-build) need 
 requests it opens carry changes that were reviewed in the template. The check passes for them and requests nobody,
 whatever their tier, unless a maintainer has requested changes. Their tier label is still set.
 
+Pull requests labelled with one of `[review] skip_ai_labels` (`type: merge-up`) skip the AI review: Cliponaut's routes
+exclude the label, and the check does not wait for its pass. They still need the people's reviews their tier asks for.
+Add the label when you open a merge-up, so the AI reviewer never starts on it.
+
 A maintainer is anyone in `[review] maintainers`, or anyone with write access to the repo. The list is in the global
 rules, and a repo's own rules can replace it. A change
 request from a maintainer blocks every tier until it is dismissed or followed by an approval. People are asked last. Once the AI
 review of the latest commit is in without a change request (on the AI reviewer's own pull requests, once its check
-passed), and nobody has been asked yet, the check requests the `[review] team` (micronaut-projects/maintainers) on T1
+passed), and nobody has been asked yet, the check requests the `[review] team` (micronaut-projects/reviewers) on T1
 and T2 pull requests. The team's GitHub auto-assignment then picks one member by load, never the author. T0 asks nobody.
 GitHub requests code owners by itself when a pull request is ready, so a T2 pull request in a repo with `CODEOWNERS`
 goes to its owners, and the team is not asked on top. On pull requests from forks the review event's token is read-only,
