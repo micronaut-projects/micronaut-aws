@@ -23,6 +23,7 @@ import io.micronaut.core.util.ArrayUtils;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.MediaType;
 import io.micronaut.http.body.stream.AvailableByteArrayBody;
+import io.micronaut.http.exceptions.ContentLengthExceededException;
 import io.micronaut.http.exceptions.HttpStatusException;
 import io.micronaut.http.form.MalformedMultipartException;
 import io.micronaut.http.form.MultipartReader;
@@ -39,7 +40,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.net.URLDecoder;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
 import java.nio.charset.Charset;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CoderResult;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -47,6 +53,7 @@ import java.util.Collections;
 import java.util.Iterator;
 import java.util.List;
 import java.util.NoSuchElementException;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -73,19 +80,14 @@ final class ApiGatewayFormDecoder {
     }
 
     /**
-     * @param contentType The content type of the form
-     * @param bytes       Its bytes
-     * @param charset     The charset of a URL-encoded form
-     * @param encoded     Whether the values of a URL-encoded form are kept as they appear in the body
+     * @param bytes   The bytes of a URL-encoded form
+     * @param charset The charset of the form
+     * @param encoded Whether the values are kept as they appear in the body
+     * @param limits  The limits of the form
      * @return The fields, in the order of the form
-     * @throws IllegalArgumentException for a multipart form, which is decoded as it is read, see
-     * {@link #multipart(Publisher, MediaType, MultipartReader.Limits)}
      */
-    static List<RawFormField> decode(MediaType contentType, byte[] bytes, Charset charset, boolean encoded) {
-        if (MediaType.MULTIPART_FORM_DATA_TYPE.matches(contentType)) {
-            throw new IllegalArgumentException("A multipart form is decoded as it is read");
-        }
-        UrlEncodedDecoder decoder = urlEncoded(charset, encoded);
+    static List<RawFormField> urlEncoded(byte[] bytes, Charset charset, boolean encoded, UrlEncodedLimits limits) {
+        UrlEncodedDecoder decoder = new UrlEncodedDecoder(charset, encoded, limits);
         List<RawFormField> fields = new ArrayList<>();
         try {
             decoder.feed(ReadBufferFactory.getJdkFactory().adapt(bytes)).forEach(fields::add);
@@ -98,23 +100,40 @@ final class ApiGatewayFormDecoder {
     }
 
     /**
-     * @param charset The charset of the form
-     * @param encoded Whether the values are kept as they appear in the body
-     * @return A decoder of the fields of a URL-encoded form, for the bytes of one form
+     * @param bytes       The bytes of a multipart form
+     * @param contentType The content type of the form, with its boundary
+     * @param limits      The limits of the form
+     * @return The parts, in the order of the form
      */
-    static UrlEncodedDecoder urlEncoded(Charset charset, boolean encoded) {
-        return new UrlEncodedDecoder(charset, encoded);
+    static List<RawFormField> multipart(byte[] bytes, MediaType contentType, MultipartReader.Limits limits) {
+        MultipartDecoder decoder;
+        try {
+            decoder = new MultipartDecoder(contentType, limits);
+        } catch (IllegalArgumentException e) {
+            // no valid boundary
+            throw multipartFailure(e);
+        }
+        List<RawFormField> fields = new ArrayList<>();
+        try {
+            decoder.feed(ReadBufferFactory.getJdkFactory().adapt(bytes)).forEach(fields::add);
+            decoder.finish().forEach(fields::add);
+        } catch (RuntimeException e) {
+            fields.forEach(RawFormField::close);
+            throw e;
+        }
+        return fields;
     }
 
     /**
      * @param buffers The bytes of a URL-encoded form, released by the returned publisher
      * @param charset The charset of the form
      * @param encoded Whether the values are kept as they appear in the body
+     * @param limits  The limits of the form
      * @return The fields, each decoded once it is read and requested
      */
-    static Flux<RawFormField> urlEncoded(Publisher<ReadBuffer> buffers, Charset charset, boolean encoded) {
+    static Flux<RawFormField> urlEncoded(Publisher<ReadBuffer> buffers, Charset charset, boolean encoded, UrlEncodedLimits limits) {
         return Flux.defer(() -> {
-                UrlEncodedDecoder decoder = urlEncoded(charset, encoded);
+                UrlEncodedDecoder decoder = new UrlEncodedDecoder(charset, encoded, limits);
                 return Flux.from(buffers)
                     .concatMapIterable(decoder::feed, 1)
                     .concatWith(Flux.defer(() -> Flux.fromIterable(decoder.finish())));
@@ -186,30 +205,77 @@ final class ApiGatewayFormDecoder {
         try {
             return URLDecoder.decode(component, charset);
         } catch (IllegalArgumentException e) {
-            throw new HttpStatusException(HttpStatus.BAD_REQUEST, "The form has a malformed escape: " + e.getMessage());
+            // a bad request, as on the Netty server, whose details are only logged
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("Malformed URL-encoded form body: {}", e.getMessage(), e);
+            }
+            HttpStatusException badRequest = new HttpStatusException(HttpStatus.BAD_REQUEST, "Malformed form body");
+            badRequest.initCause(e);
+            throw badRequest;
         }
+    }
+
+    /**
+     * The limits of a URL-encoded form, like on the Netty server.
+     *
+     * @param maxFields    The maximum number of fields, or a negative number for no limit
+     * @param maxFieldSize The maximum number of bytes of a field before it is decoded, or a negative number for no
+     *                     limit. In a charset whose bytes are not split at {@code 0x26}, see
+     *                     {@link UrlEncodedDecoder#splitsAtBytes(Charset)}, the maximum number of characters, which
+     *                     are no more than its bytes
+     */
+    record UrlEncodedLimits(int maxFields, long maxFieldSize) {
+
+        /**
+         * No limits.
+         */
+        static final UrlEncodedLimits UNLIMITED = new UrlEncodedLimits(-1, -1);
     }
 
     /**
      * Decodes the fields of a URL-encoded form as its bytes are read, like the Netty server: a field is decoded once
      * its {@code &}, or the end of the form, is read, and only when it is requested, and only the bytes of the
-     * buffer being read and of the field being read are held, never the whole form.
+     * buffer being read and of the field being read are held, never the whole form. In a charset where a
+     * {@code 0x26} byte is not always a {@code &}, the bytes are decoded to characters as they are read, and the
+     * characters are split at their {@code &}.
      */
     static final class UrlEncodedDecoder {
 
         private final Charset charset;
         private final boolean encoded;
+        private final UrlEncodedLimits limits;
         /**
          * Whether a {@code &} can only be the byte {@code 0x26} in the charset, and the byte {@code 0x26} only a
-         * {@code &}: otherwise the form is only split once it is read.
+         * {@code &}: otherwise the form is split once decoded to characters.
          */
         private final boolean splitsAtBytes;
+        /**
+         * The bytes of the field being read, if the form is split at its bytes.
+         */
         private final ByteArrayOutputStream pending = new ByteArrayOutputStream();
+        /**
+         * The characters of the field being read, if the form is split at its characters.
+         */
+        private final StringBuilder pendingChars = new StringBuilder();
+        /**
+         * Decodes the bytes to characters across buffers, if the form is split at its characters: like
+         * {@link String#String(byte[], Charset)}, a malformed or unmappable sequence is replaced.
+         */
+        private final @Nullable CharsetDecoder charDecoder;
+        /**
+         * The bytes of a character whose last bytes are in the next buffer.
+         */
+        private byte[] leftover = ArrayUtils.EMPTY_BYTE_ARRAY;
+        private int fields;
 
-        private UrlEncodedDecoder(Charset charset, boolean encoded) {
+        private UrlEncodedDecoder(Charset charset, boolean encoded, UrlEncodedLimits limits) {
             this.charset = charset;
             this.encoded = encoded;
+            this.limits = limits;
             this.splitsAtBytes = splitsAtBytes(charset);
+            this.charDecoder = splitsAtBytes ? null : charset.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPLACE)
+                .onUnmappableCharacter(CodingErrorAction.REPLACE);
         }
 
         /**
@@ -229,48 +295,110 @@ final class ApiGatewayFormDecoder {
          * once, and before the next bytes are fed
          */
         Iterable<RawFormField> feed(ReadBuffer buffer) {
+            byte[] array;
             try (buffer) {
-                if (!splitsAtBytes) {
-                    buffer.transferTo(pending);
-                    return Collections.emptyList();
-                }
-                byte[] array = buffer.toArray();
+                array = buffer.toArray();
+            }
+            if (splitsAtBytes) {
                 // not a collection, so that an iteration cancelled after a field does not decode the rest
                 return () -> new Fields(array);
-            } catch (IOException e) {
-                throw new UncheckedIOException(e);
             }
+            char[] chars = decodeChars(array, false);
+            return () -> new CharFields(chars);
         }
 
         /**
          * @return The fields the end of the form ends
          */
         List<RawFormField> finish() {
-            List<RawFormField> fields = new ArrayList<>();
-            if (splitsAtBytes) {
-                if (pending.size() > 0) {
-                    fields.add(pendingField());
-                }
-                return fields;
-            }
+            List<RawFormField> result = new ArrayList<>();
             try {
-                for (String pair : pending.toString(charset).split("&")) {
-                    if (!pair.isEmpty()) {
-                        fields.add(urlEncodedField(pair, charset, encoded));
+                if (splitsAtBytes) {
+                    if (pending.size() > 0) {
+                        result.add(pendingField());
+                    }
+                } else {
+                    // the bytes of an incomplete character at the end, replaced like by String#String(byte[], Charset)
+                    new CharFields(decodeChars(ArrayUtils.EMPTY_BYTE_ARRAY, true)).forEachRemaining(result::add);
+                    if (!pendingChars.isEmpty()) {
+                        result.add(pendingCharsField());
                     }
                 }
             } catch (RuntimeException e) {
-                fields.forEach(RawFormField::close);
+                result.forEach(RawFormField::close);
                 throw e;
             }
-            pending.reset();
-            return fields;
+            return result;
+        }
+
+        /**
+         * @param array       The next bytes of the form
+         * @param endOfInput  Whether they are the last
+         * @return The characters of the bytes read so far that were not decoded yet: the bytes of a character whose
+         * last bytes are not read yet are kept for the next bytes
+         */
+        private char[] decodeChars(byte[] array, boolean endOfInput) {
+            CharsetDecoder decoder = Objects.requireNonNull(charDecoder);
+            ByteBuffer in;
+            if (leftover.length == 0) {
+                in = ByteBuffer.wrap(array);
+            } else {
+                in = ByteBuffer.allocate(leftover.length + array.length).put(leftover).put(array).flip();
+            }
+            CharBuffer out = CharBuffer.allocate((int) Math.ceil(in.remaining() * (double) decoder.maxCharsPerByte()) + 2);
+            while (true) {
+                CoderResult result = decoder.decode(in, out, endOfInput);
+                if (result.isOverflow()) {
+                    out = grow(out);
+                    continue;
+                }
+                // with replacements, an underflow: the rest is an incomplete character
+                break;
+            }
+            if (endOfInput) {
+                while (decoder.flush(out).isOverflow()) {
+                    out = grow(out);
+                }
+                leftover = ArrayUtils.EMPTY_BYTE_ARRAY;
+            } else {
+                leftover = new byte[in.remaining()];
+                in.get(leftover);
+            }
+            out.flip();
+            char[] chars = new char[out.remaining()];
+            out.get(chars);
+            return chars;
+        }
+
+        private static CharBuffer grow(CharBuffer out) {
+            CharBuffer larger = CharBuffer.allocate(out.capacity() * 2 + 16);
+            out.flip();
+            return larger.put(out);
+        }
+
+        private void checkFieldSize(long size) {
+            if (limits.maxFieldSize() >= 0 && size > limits.maxFieldSize()) {
+                throw new ContentLengthExceededException("Length of buffered form field exceeds configured limit");
+            }
+        }
+
+        private RawFormField emit(String pair) {
+            if (limits.maxFields() >= 0 && ++fields > limits.maxFields()) {
+                throw new ContentLengthExceededException("Number of form fields exceeds configured limit");
+            }
+            return urlEncodedField(pair, charset, encoded);
         }
 
         private RawFormField pendingField() {
             String pair = pending.toString(charset);
             pending.reset();
-            return urlEncodedField(pair, charset, encoded);
+            return emit(pair);
+        }
+
+        private RawFormField pendingCharsField() {
+            String pair = pendingChars.toString();
+            pendingChars.setLength(0);
+            return emit(pair);
         }
 
         /**
@@ -296,6 +424,7 @@ final class ApiGatewayFormDecoder {
                         end++;
                     }
                     pending.write(array, start, end - start);
+                    checkFieldSize(pending.size());
                     if (end == array.length) {
                         // the rest of the field is in the next bytes
                         position = end;
@@ -314,6 +443,52 @@ final class ApiGatewayFormDecoder {
                 }
                 ready = false;
                 return pendingField();
+            }
+        }
+
+        /**
+         * The fields the characters of a buffer end: the characters up to the next {@code &} are only scanned to
+         * know whether there is a next field, the field is decoded by {@link #next()}, its escapes in the charset of
+         * the form.
+         */
+        private final class CharFields implements Iterator<RawFormField> {
+
+            private final char[] chars;
+            private int position;
+            private boolean ready;
+
+            private CharFields(char[] chars) {
+                this.chars = chars;
+            }
+
+            @Override
+            public boolean hasNext() {
+                while (!ready && position < chars.length) {
+                    int start = position;
+                    int end = start;
+                    while (end < chars.length && chars[end] != '&') {
+                        end++;
+                    }
+                    pendingChars.append(chars, start, end - start);
+                    checkFieldSize(pendingChars.length());
+                    if (end == chars.length) {
+                        // the rest of the field is in the next bytes
+                        position = end;
+                    } else {
+                        position = end + 1;
+                        ready = !pendingChars.isEmpty();
+                    }
+                }
+                return ready;
+            }
+
+            @Override
+            public RawFormField next() {
+                if (!hasNext()) {
+                    throw new NoSuchElementException();
+                }
+                ready = false;
+                return pendingCharsField();
             }
         }
     }

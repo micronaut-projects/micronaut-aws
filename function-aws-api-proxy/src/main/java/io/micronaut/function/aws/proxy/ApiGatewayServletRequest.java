@@ -48,6 +48,7 @@ import io.micronaut.http.body.CloseableByteBody;
 import io.micronaut.http.body.DirectByteBodyAccess;
 import io.micronaut.http.body.InternalByteBody;
 import io.micronaut.http.body.stream.BodySizeLimits;
+import io.micronaut.http.exceptions.ContentLengthExceededException;
 import io.micronaut.http.form.FormCapableHttpRequest;
 import io.micronaut.http.form.MultipartReader;
 import io.micronaut.http.server.HttpServerConfiguration;
@@ -211,7 +212,8 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
 
     /**
      * Sets the limits of the server for a multipart form body of this request, see
-     * {@link #multipartLimits(HttpServerConfiguration)}: a form that exceeds them is refused as it is read.
+     * {@link #multipartLimits(HttpServerConfiguration)}: a form that exceeds them is refused as it is read. Its
+     * maximum number of parts is also the maximum number of fields of a URL-encoded form body.
      *
      * @param multipartLimits The limits
      * @since 5.2.0
@@ -340,7 +342,7 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
         Charset charset = getCharacterEncoding();
         if (!MediaType.MULTIPART_FORM_DATA_TYPE.matches(contentType)) {
             // each field is decoded once it is read, and only the bytes of that field are held
-            return ApiGatewayFormDecoder.urlEncoded(buffers, charset, encoded);
+            return ApiGatewayFormDecoder.urlEncoded(buffers, charset, encoded, urlEncodedLimits());
         }
         // each part is read once the bytes up to its end are read, and held to the limits of the server
         return ApiGatewayFormDecoder.multipart(buffers, contentType, multipartLimits);
@@ -550,30 +552,58 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
     }
 
     /**
-     * Parse the parameters from the body.
+     * @return The limits of a URL-encoded form body, like on the Netty server: at most as many fields as a multipart
+     * form has parts, see {@link #setMultipartLimits(MultipartReader.Limits)}, and fields no larger than the buffer
+     * limit, which the form binders hold each field to
+     */
+    private ApiGatewayFormDecoder.UrlEncodedLimits urlEncodedLimits() {
+        return new ApiGatewayFormDecoder.UrlEncodedLimits(multipartLimits.maxParts(), bodySizeLimits.maxBufferSize());
+    }
+
+    /**
+     * Parse the parameters from the body: the fields of a URL-encoded form, or the parts of a multipart form that
+     * are not files, decoded like the fields the form binders read, and held to the same limits.
+     *
      * @param queryStringParameters Any query string parameters
      * @return The parameters
+     * @throws io.micronaut.http.exceptions.HttpStatusException for a malformed form, a bad request
+     * @throws ContentLengthExceededException for a form that exceeds the limits of the server
      */
     protected MapListOfStringAndMapStringMutableHttpParameters getParametersFromBody(Map<String, String> queryStringParameters) {
         Map<String, List<String>> bodyParameters = null;
-        try {
-            byte[] body = getBodyBytes();
-            Charset charset = getCharacterEncoding();
-            if (getContentType().filter(MediaType.APPLICATION_FORM_URLENCODED_TYPE::matches).isPresent()) {
-                // decoded like the fields of the form: unlike in a query, a '#' or a ';' is part of a value
+        MediaType contentType = getContentType().orElse(null);
+        if (contentType != null) {
+            try {
+                byte[] body = getBodyBytes();
+                if (body.length > bodySizeLimits.maxBodySize()) {
+                    // like the bytes the form binders read
+                    throw new ContentLengthExceededException(bodySizeLimits.maxBodySize(), body.length);
+                }
+                Charset charset = getCharacterEncoding();
+                List<RawFormField> fields;
+                if (MediaType.MULTIPART_FORM_DATA_TYPE.matches(contentType)) {
+                    fields = ApiGatewayFormDecoder.multipart(body, contentType, multipartLimits);
+                } else if (MediaType.APPLICATION_FORM_URLENCODED_TYPE.matches(contentType)) {
+                    // unlike in a query, a '#' or a ';' is part of a value
+                    fields = ApiGatewayFormDecoder.urlEncoded(body, charset, false, urlEncodedLimits());
+                } else {
+                    // another form content type of a subclass, see #isFormSubmission(MediaType)
+                    return new MapListOfStringAndMapStringMutableHttpParameters(conversionService,
+                        new QueryStringDecoder(new String(body, charset), false).parameters(), queryStringParameters);
+                }
                 bodyParameters = new LinkedHashMap<>();
-                for (RawFormField field : ApiGatewayFormDecoder.decode(MediaType.APPLICATION_FORM_URLENCODED_TYPE, body, charset, false)) {
+                for (RawFormField field : fields) {
                     try (field) {
-                        bodyParameters.computeIfAbsent(field.metadata().name(), name -> new ArrayList<>())
-                            .add(((AvailableByteBody) field.byteBody()).toString(charset));
+                        if (field.metadata().fileName() == null) {
+                            bodyParameters.computeIfAbsent(field.metadata().name(), name -> new ArrayList<>())
+                                .add(((AvailableByteBody) field.byteBody()).toString(charset));
+                        }
                     }
                 }
-            } else {
-                bodyParameters = new QueryStringDecoder(new String(body, charset), false).parameters();
-            }
-        } catch (IOException ex) {
-            if (log.isDebugEnabled()) {
-                log.debug("Error decoding form data: " + ex.getMessage(), ex);
+            } catch (IOException ex) {
+                if (log.isDebugEnabled()) {
+                    log.debug("Error decoding form data: " + ex.getMessage(), ex);
+                }
             }
         }
         return new MapListOfStringAndMapStringMutableHttpParameters(conversionService, bodyParameters, queryStringParameters);

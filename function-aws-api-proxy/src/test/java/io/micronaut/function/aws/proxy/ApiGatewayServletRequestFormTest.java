@@ -5,27 +5,37 @@ import io.micronaut.core.convert.ConversionService;
 import io.micronaut.core.io.buffer.ReadBuffer;
 import io.micronaut.function.aws.proxy.payload2.APIGatewayV2HTTPEventServletRequest;
 import io.micronaut.http.HttpHeaders;
+import io.micronaut.http.HttpStatus;
 import io.micronaut.http.MediaType;
 import io.micronaut.http.MutableHttpRequest;
 import io.micronaut.http.body.AvailableByteBody;
 import io.micronaut.http.body.ByteBody;
 import io.micronaut.http.body.CloseableByteBody;
 import io.micronaut.http.body.stream.BodySizeLimits;
+import io.micronaut.http.exceptions.ContentLengthExceededException;
+import io.micronaut.http.exceptions.HttpStatusException;
 import io.micronaut.http.form.FormCapableHttpRequest;
+import io.micronaut.http.form.MultipartReader;
 import io.micronaut.http.multipart.RawFormField;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
 
 import java.lang.reflect.Proxy;
+import java.net.URLEncoder;
+import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiFunction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -93,6 +103,112 @@ class ApiGatewayServletRequestFormTest {
 
         assertEquals(64, fields.size());
         assertEquals("field63=" + "v".repeat(100), fields.get(63));
+        // like the fields, the parameters are held to the buffer limit for each field, not for the whole form
+        assertEquals("v".repeat(100), request.getParameters().get("field63"));
+    }
+
+    @Test
+    void theParametersOfAFormAreTheFieldsTheFormBindersRead() {
+        for (String charset : new String[]{"UTF-8", "ISO-2022-JP"}) {
+            String form = "a=1&b=%41+%2B&a=2&c=\u3046&&d&e=x;y#z&a=" + URLEncoder.encode("\u3048", Charset.forName(charset));
+            APIGatewayV2HTTPEventServletRequest<Object> request = request(MediaType.APPLICATION_FORM_URLENCODED + "; charset=" + charset, form);
+            Map<String, List<String>> fields = new LinkedHashMap<>();
+            Flux.from(request.getRawFormFields()).toIterable().forEach(field -> {
+                try (field) {
+                    fields.computeIfAbsent(field.metadata().name(), name -> new ArrayList<>())
+                        .add(((AvailableByteBody) field.byteBody()).toString(Charset.forName(charset)));
+                }
+            });
+            Map<String, List<String>> parameters = new LinkedHashMap<>();
+            request.getParameters().forEach(parameters::put);
+
+            assertEquals(Map.of("a", List.of("1", "2", "\u3048"), "b", List.of("A +"), "c", List.of("\u3046"), "d", List.of(""), "e", List.of("x;y#z")), fields, charset);
+            assertEquals(fields, parameters, charset);
+            assertEquals(List.copyOf(fields.keySet()), List.copyOf(request.getParameters().names()), charset);
+        }
+    }
+
+    @Test
+    void theParametersOfAMultipartFormAreItsPartsThatAreNotFiles() {
+        String file = "Content-Disposition: form-data; name=\"upload\"; filename=\"a.txt\"\r\nContent-Type: text/plain\r\n\r\nx=1&admin=true";
+        APIGatewayV2HTTPEventServletRequest<Object> request = request(MULTIPART,
+            new String(ApiGatewayFormDecoderTest.multipart(ApiGatewayFormDecoderTest.part("a", "1&b=2"), file, ApiGatewayFormDecoderTest.part("a", "3")), StandardCharsets.UTF_8));
+
+        assertEquals(List.of("1&b=2", "3"), request.getParameters().getAll("a"));
+        assertEquals(Set.of("a"), request.getParameters().names());
+    }
+
+    @Test
+    void aFormWithMoreFieldsThanTheLimitIsRefusedForItsParametersAsForItsFields() {
+        APIGatewayV2HTTPEventServletRequest<Object> request = request("a=1&b=2&c=3");
+        request.setMultipartLimits(new MultipartReader.Limits(2, -1, -1, -1));
+
+        assertThrows(ContentLengthExceededException.class, () -> request.getParameters().get("a"));
+        assertThrows(ContentLengthExceededException.class, () -> Flux.from(request.getRawFormFields()).map(ApiGatewayServletRequestFormTest::text).collectList().block());
+
+        APIGatewayV2HTTPEventServletRequest<Object> withinLimit = request("a=1&b=2");
+        withinLimit.setMultipartLimits(new MultipartReader.Limits(2, -1, -1, -1));
+        assertEquals("2", withinLimit.getParameters().get("b"));
+    }
+
+    @Test
+    void aFieldLargerThanTheBufferLimitIsRefusedForTheParametersAsForTheFields() {
+        APIGatewayV2HTTPEventServletRequest<Object> request = request("a=1&b=" + "v".repeat(20));
+        request.setBodySizeLimits(new BodySizeLimits(Long.MAX_VALUE, 10));
+
+        assertThrows(ContentLengthExceededException.class, () -> request.getParameters().get("a"));
+        assertThrows(ContentLengthExceededException.class, () -> Flux.from(request.getRawFormFields()).map(ApiGatewayServletRequestFormTest::text).collectList().block());
+    }
+
+    @Test
+    void aFormLargerThanTheRequestSizeLimitIsRefusedForTheParametersAsForTheFields() {
+        APIGatewayV2HTTPEventServletRequest<Object> request = request("a=1&b=2&c=3&d=4&e=5&f=6");
+        request.setBodySizeLimits(new BodySizeLimits(10, 10));
+
+        assertThrows(ContentLengthExceededException.class, () -> request.getParameters().get("a"));
+        assertThrows(ContentLengthExceededException.class, () -> Flux.from(request.getRawFormFields()).map(ApiGatewayServletRequestFormTest::text).collectList().block());
+    }
+
+    @Test
+    void aMalformedEscapeIsABadRequestForTheParametersAsForTheFields() {
+        APIGatewayV2HTTPEventServletRequest<Object> request = request("a=1&b=%zz");
+
+        for (int i = 0; i < 2; i++) {
+            // each time, rather than parameters without the fields of the form
+            HttpStatusException e = assertThrows(HttpStatusException.class, () -> request.getParameters().get("a"));
+            assertEquals(HttpStatus.BAD_REQUEST, e.getStatus());
+            assertEquals("Malformed form body", e.getMessage());
+        }
+        HttpStatusException e = assertThrows(HttpStatusException.class, () -> Flux.from(request.getRawFormFields()).map(ApiGatewayServletRequestFormTest::text).collectList().block());
+        assertEquals(HttpStatus.BAD_REQUEST, e.getStatus());
+        assertEquals("Malformed form body", e.getMessage());
+    }
+
+    @Test
+    void eachFieldOfAFormInAStatefulCharsetIsDecodedOnceItsAmpersandIsRead() {
+        Charset charset = Charset.forName("ISO-2022-JP");
+        APIGatewayV2HTTPEventServletRequest<Object> request = request(MediaType.APPLICATION_FORM_URLENCODED + "; charset=" + charset.name(), "");
+        Sinks.Many<ReadBuffer> bytes = Sinks.many().unicast().onBackpressureBuffer();
+        ByteBody body = request.byteBodyFactory().adapt(bytes.asFlux());
+        List<String> fields = new CopyOnWriteArrayList<>();
+        AtomicBoolean complete = new AtomicBoolean();
+        Flux.from(request.getRawFormFields(body))
+            .doOnComplete(() -> complete.set(true))
+            .subscribe(field -> {
+                try (field) {
+                    fields.add(field.metadata().name() + "=" + ((AvailableByteBody) field.byteBody()).toString(charset));
+                }
+            });
+
+        // the character is encoded with a 0x26 byte, which is not a '&' there
+        bytes.tryEmitNext(request.byteBodyFactory().readBufferFactory().copyOf("first=\u3046&sec", charset));
+        assertEquals(List.of("first=\u3046"), fields);
+        assertFalse(complete.get());
+        bytes.tryEmitNext(request.byteBodyFactory().readBufferFactory().copyOf("ond=2", charset));
+        assertEquals(List.of("first=\u3046"), fields);
+        bytes.tryEmitComplete();
+        assertEquals(List.of("first=\u3046", "second=2"), fields);
+        assertTrue(complete.get());
     }
 
     @Test

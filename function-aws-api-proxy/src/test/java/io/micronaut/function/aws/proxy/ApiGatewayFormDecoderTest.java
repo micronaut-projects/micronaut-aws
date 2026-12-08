@@ -11,15 +11,23 @@ import io.micronaut.http.form.MultipartReader;
 import io.micronaut.http.multipart.RawFormField;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Sinks;
 
+import java.net.URLEncoder;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ApiGatewayFormDecoderTest {
 
@@ -32,6 +40,8 @@ class ApiGatewayFormDecoderTest {
             for (String form : new String[]{"name=%zz", "name=abc%", "name=abc%4", "ok=1&name=%G1"}) {
                 HttpStatusException e = assertThrows(HttpStatusException.class, () -> decode(form, encoded), form + " " + encoded);
                 assertEquals(HttpStatus.BAD_REQUEST, e.getStatus(), form + " " + encoded);
+                // the details of the decoder, with the bytes of the form, are only logged
+                assertEquals("Malformed form body", e.getMessage(), form + " " + encoded);
             }
         }
     }
@@ -61,6 +71,96 @@ class ApiGatewayFormDecoderTest {
             String value = charset.newEncoder().canEncode('\u3046') ? "\u3046" : "\u00e9";
             assertEquals(List.of("name=" + value, "other=1"), decode(("name=" + value + "&other=1").getBytes(charset), charset, false), name);
         }
+    }
+
+    @Test
+    void aUrlEncodedFormWithMoreFieldsThanTheLimitIsRefused() {
+        ApiGatewayFormDecoder.UrlEncodedLimits limits = new ApiGatewayFormDecoder.UrlEncodedLimits(2, -1);
+        for (Charset charset : new Charset[]{StandardCharsets.UTF_8, Charset.forName("ISO-2022-JP")}) {
+            byte[] form = "a=1&b=2&c=3".getBytes(charset);
+
+            assertEquals(List.of("a=1", "b=2"), decode("a=1&b=2".getBytes(charset), charset, false, limits), charset.name());
+            assertThrows(ContentLengthExceededException.class, () -> decode(form, charset, false, limits), charset.name());
+            assertEquals(List.of("a=1", "b=2"), ApiGatewayFormDecoder.urlEncoded(Flux.just(buffer(form, 0, form.length)), charset, false, limits)
+                .take(2).map(field -> text(field, charset)).collectList().block(), charset.name());
+        }
+    }
+
+    @Test
+    void aUrlEncodedFieldLargerThanTheLimitIsRefusedBeforeItsEndIsRead() {
+        ApiGatewayFormDecoder.UrlEncodedLimits limits = new ApiGatewayFormDecoder.UrlEncodedLimits(-1, 10);
+        for (Charset charset : new Charset[]{StandardCharsets.UTF_8, Charset.forName("ISO-2022-JP")}) {
+            assertEquals(List.of("a=12345678", "b=1"), decode("a=12345678&b=1".getBytes(charset), charset, false, limits), charset.name());
+            assertThrows(ContentLengthExceededException.class, () -> decode("a=1&b=123456789".getBytes(charset), charset, false, limits), charset.name());
+
+            // the field is refused once more bytes than the limit are read, before its '&' or the end of the form
+            Sinks.Many<ReadBuffer> bytes = Sinks.many().unicast().onBackpressureBuffer();
+            AtomicReference<Throwable> failure = new AtomicReference<>();
+            ApiGatewayFormDecoder.urlEncoded(bytes.asFlux(), charset, false, limits).subscribe(RawFormField::close, failure::set);
+            byte[] first = "a=123456789".getBytes(charset);
+            bytes.tryEmitNext(buffer(first, 0, first.length));
+            assertInstanceOf(ContentLengthExceededException.class, failure.get(), charset.name());
+        }
+    }
+
+    @Test
+    void eachFieldOfAFormInAStatefulCharsetIsDecodedOnceItsCharactersAreRead() {
+        Charset charset = Charset.forName("ISO-2022-JP");
+        // the escapes of the second field are bytes in the charset
+        byte[] form = ("first=\u3046&second=" + URLEncoder.encode("\u3046\u3048", charset) + "&third=x").getBytes(charset);
+        int second = indexOf(form, "second".getBytes(charset));
+        Sinks.Many<ReadBuffer> bytes = Sinks.many().unicast().onBackpressureBuffer();
+        List<String> fields = new CopyOnWriteArrayList<>();
+        AtomicBoolean complete = new AtomicBoolean();
+        ApiGatewayFormDecoder.urlEncoded(bytes.asFlux(), charset, false, ApiGatewayFormDecoder.UrlEncodedLimits.UNLIMITED)
+            .doOnComplete(() -> complete.set(true))
+            .subscribe(field -> fields.add(text(field, charset)));
+
+        // the first bytes of the character of the first field, which only the next bytes end
+        bytes.tryEmitNext(buffer(form, 0, 10));
+        assertEquals(List.of(), fields);
+        // the rest of the first field, its '&' and the start of the second
+        bytes.tryEmitNext(buffer(form, 10, second + 3));
+        assertEquals(List.of("first=\u3046"), fields);
+        bytes.tryEmitNext(buffer(form, second + 3, form.length));
+        assertEquals(List.of("first=\u3046", "second=\u3046\u3048"), fields);
+        assertFalse(complete.get());
+        bytes.tryEmitComplete();
+        assertEquals(List.of("first=\u3046", "second=\u3046\u3048", "third=x"), fields);
+        assertTrue(complete.get());
+    }
+
+    @Test
+    void aFormInAStatefulCharsetIsReadInAnyBytes() {
+        Charset charset = Charset.forName("ISO-2022-JP");
+        byte[] form = ("a=\u3046&b=" + URLEncoder.encode("\u3046+\u3048", charset) + "&c=\u3048x\u3046&d").getBytes(charset);
+        for (int size = 1; size <= form.length; size++) {
+            List<ReadBuffer> buffers = new ArrayList<>();
+            for (int i = 0; i < form.length; i += size) {
+                buffers.add(buffer(form, i, Math.min(form.length, i + size)));
+            }
+            List<String> fields = ApiGatewayFormDecoder.urlEncoded(Flux.fromIterable(buffers), charset, false, ApiGatewayFormDecoder.UrlEncodedLimits.UNLIMITED)
+                .map(field -> text(field, charset)).collectList().block();
+            assertEquals(List.of("a=\u3046", "b=\u3046+\u3048", "c=\u3048x\u3046", "d="), fields, "buffers of " + size);
+        }
+    }
+
+    @Test
+    void anIncompleteCharacterAtTheEndOfAFormInAStatefulCharsetIsReplacedLikeInAString() {
+        Charset charset = Charset.forName("ISO-2022-JP");
+        byte[] full = "a=\u3046".getBytes(charset);
+        // the escape sequence and the first byte of the character, without the second and the escape back to ASCII
+        byte[] form = Arrays.copyOf(full, full.length - 4);
+        String replaced = new String(form, charset);
+        String expected = replaced.substring(0, 2) + new String(replaced.substring(2).getBytes(charset), charset);
+
+        assertEquals(List.of(expected), decode(form, charset, false));
+        List<ReadBuffer> buffers = new ArrayList<>();
+        for (int i = 0; i < form.length; i++) {
+            buffers.add(buffer(form, i, i + 1));
+        }
+        assertEquals(List.of(expected), ApiGatewayFormDecoder.urlEncoded(Flux.fromIterable(buffers), charset, false, ApiGatewayFormDecoder.UrlEncodedLimits.UNLIMITED)
+            .map(field -> text(field, charset)).collectList().block());
     }
 
     @Test
@@ -148,11 +248,30 @@ class ApiGatewayFormDecoderTest {
     }
 
     private static List<String> decode(byte[] form, Charset charset, boolean encoded) {
-        List<RawFormField> fields = ApiGatewayFormDecoder.decode(MediaType.APPLICATION_FORM_URLENCODED_TYPE, form, charset, encoded);
-        return fields.stream().map(field -> {
-            try (field) {
-                return field.metadata().name() + "=" + ((AvailableByteBody) field.byteBody()).toString(charset);
+        return decode(form, charset, encoded, ApiGatewayFormDecoder.UrlEncodedLimits.UNLIMITED);
+    }
+
+    private static List<String> decode(byte[] form, Charset charset, boolean encoded, ApiGatewayFormDecoder.UrlEncodedLimits limits) {
+        List<RawFormField> fields = ApiGatewayFormDecoder.urlEncoded(form, charset, encoded, limits);
+        return fields.stream().map(field -> text(field, charset)).toList();
+    }
+
+    private static String text(RawFormField field, Charset charset) {
+        try (field) {
+            return field.metadata().name() + "=" + ((AvailableByteBody) field.byteBody()).toString(charset);
+        }
+    }
+
+    private static ReadBuffer buffer(byte[] bytes, int from, int to) {
+        return ReadBufferFactory.getJdkFactory().adapt(Arrays.copyOfRange(bytes, from, to));
+    }
+
+    private static int indexOf(byte[] array, byte[] target) {
+        for (int i = 0; i + target.length <= array.length; i++) {
+            if (Arrays.equals(array, i, i + target.length, target, 0, target.length)) {
+                return i;
             }
-        }).toList();
+        }
+        throw new IllegalArgumentException("Not found");
     }
 }
