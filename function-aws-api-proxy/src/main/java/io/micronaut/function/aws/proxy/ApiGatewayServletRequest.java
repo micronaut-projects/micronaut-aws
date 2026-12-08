@@ -246,11 +246,12 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
      * Lambda received, which a filter cannot change, e.g. for the claims of its authorizer.
      *
      * @param request A request
-     * @return The API Gateway request, or {@code null} if the request is neither an API Gateway request nor a view of one
+     * @return The API Gateway request ({@link ApiGatewayServletRequest}), or {@code null} if the request is neither an API
+     * Gateway request nor a view of one
      * @since 5.2.0
      */
     @Internal
-    public static @Nullable ApiGatewayServletRequest<?, ?, ?> unwrap(@Nullable HttpRequest<?> request) {
+    public static @Nullable Object unwrap(@NonNull HttpRequest<?> request) {
         if (request instanceof ApiGatewayServletRequest<?, ?, ?> apiGatewayRequest) {
             return apiGatewayRequest;
         }
@@ -574,32 +575,24 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
         MediaType contentType = getContentType().orElse(null);
         if (contentType != null) {
             try {
-                byte[] body = getBodyBytes();
-                if (body.length > bodySizeLimits.maxBodySize()) {
+                byte[] bodyBytes = getBodyBytes();
+                if (bodyBytes.length > bodySizeLimits.maxBodySize()) {
                     // like the bytes the form binders read
-                    throw new ContentLengthExceededException(bodySizeLimits.maxBodySize(), body.length);
+                    throw new ContentLengthExceededException(bodySizeLimits.maxBodySize(), bodyBytes.length);
                 }
                 Charset charset = getCharacterEncoding();
                 List<RawFormField> fields;
                 if (MediaType.MULTIPART_FORM_DATA_TYPE.matches(contentType)) {
-                    fields = ApiGatewayFormDecoder.multipart(body, contentType, multipartLimits);
+                    fields = ApiGatewayFormDecoder.multipart(bodyBytes, contentType, multipartLimits);
                 } else if (MediaType.APPLICATION_FORM_URLENCODED_TYPE.matches(contentType)) {
                     // unlike in a query, a '#' or a ';' is part of a value
-                    fields = ApiGatewayFormDecoder.urlEncoded(body, charset, false, urlEncodedLimits());
+                    fields = ApiGatewayFormDecoder.urlEncoded(bodyBytes, charset, false, urlEncodedLimits());
                 } else {
                     // another form content type of a subclass, see #isFormSubmission(MediaType)
                     return new MapListOfStringAndMapStringMutableHttpParameters(conversionService,
-                        new QueryStringDecoder(new String(body, charset), false).parameters(), queryStringParameters);
+                        new QueryStringDecoder(new String(bodyBytes, charset), false).parameters(), queryStringParameters);
                 }
-                bodyParameters = new LinkedHashMap<>();
-                for (RawFormField field : fields) {
-                    try (field) {
-                        if (field.metadata().fileName() == null) {
-                            bodyParameters.computeIfAbsent(field.metadata().name(), name -> new ArrayList<>())
-                                .add(((AvailableByteBody) field.byteBody()).toString(charset));
-                        }
-                    }
-                }
+                bodyParameters = formParameters(fields, charset);
             } catch (IOException ex) {
                 if (log.isDebugEnabled()) {
                     log.debug("Error decoding form data: " + ex.getMessage(), ex);
@@ -607,6 +600,24 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
             }
         }
         return new MapListOfStringAndMapStringMutableHttpParameters(conversionService, bodyParameters, queryStringParameters);
+    }
+
+    /**
+     * @param fields  The fields of a form, closed here
+     * @param charset The charset of the form
+     * @return The values of the fields that are not files, by name
+     */
+    private static Map<String, List<String>> formParameters(List<RawFormField> fields, Charset charset) {
+        Map<String, List<String>> formParameters = new LinkedHashMap<>();
+        for (RawFormField field : fields) {
+            try (field) {
+                if (field.metadata().fileName() == null) {
+                    formParameters.computeIfAbsent(field.metadata().name(), name -> new ArrayList<>())
+                        .add(((AvailableByteBody) field.byteBody()).toString(charset));
+                }
+            }
+        }
+        return formParameters;
     }
 
     @Override
@@ -874,9 +885,9 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
                 this.viewUri = view.viewUri;
                 this.viewBody = view.viewBody;
                 this.viewBodySet = view.viewBodySet;
-                FormAwareParameters parameters = view.viewParameters.get();
+                FormAwareParameters parentParameters = view.viewParameters.get();
                 // a copy, so that a change of the parameters of one view does not change the other
-                this.inheritedParameters = parameters == null ? view.inheritedParameters : parameters.added();
+                this.inheritedParameters = parentParameters == null ? view.inheritedParameters : parentParameters.added();
             }
         }
 

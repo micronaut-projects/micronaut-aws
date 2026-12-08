@@ -53,10 +53,11 @@ public class MicronautLambdaAuthenticationFetcher implements AuthenticationFetch
         Optional<Authentication> optionalAuthentication = Optional.empty();
         // the event of the request, also once a filter continued with a mutable view of it: a view has the
         // authorizer of the event Lambda received, which a filter cannot change
-        ApiGatewayServletRequest<?, ?, ?> apiGatewayRequest = ApiGatewayServletRequest.unwrap(request);
-        ServletHttpRequest<?, ?> servletHttpRequest = apiGatewayRequest != null ? apiGatewayRequest
-            : request instanceof ServletHttpRequest<?, ?> servlet ? servlet : null;
-        if (servletHttpRequest != null) {
+        Object source = ApiGatewayServletRequest.unwrap(request);
+        if (source == null) {
+            source = request;
+        }
+        if (source instanceof ServletHttpRequest<?, ?> servletHttpRequest) {
             Object nativeRequest = servletHttpRequest.getNativeRequest();
             if (nativeRequest instanceof APIGatewayV2HTTPEvent aPIGatewayV2HTTPEvent) {
                 optionalAuthentication = fetchAuthentication(aPIGatewayV2HTTPEvent);

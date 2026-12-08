@@ -44,7 +44,6 @@ import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.Charset;
 import java.nio.charset.CharsetDecoder;
-import java.nio.charset.CoderResult;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
@@ -187,18 +186,6 @@ final class ApiGatewayFormDecoder {
 
     private static RawFormField field(FormFieldMetadata metadata, byte[] content) {
         return new RawFormField(metadata, AvailableByteArrayBody.create(ByteArrayBufferFactory.INSTANCE, content));
-    }
-
-    private static RawFormField urlEncodedField(String pair, Charset charset, boolean encoded) {
-        int equals = pair.indexOf('=');
-        String name = decodeComponent(equals == -1 ? pair : pair.substring(0, equals), charset);
-        String value = equals == -1 ? "" : pair.substring(equals + 1);
-        // validated like the decoded value either way, as on the Netty server: a malformed escape is refused
-        String decoded = decodeComponent(value, charset);
-        if (!encoded) {
-            value = decoded;
-        }
-        return field(new FormFieldMetadata(name, null, null), value.getBytes(charset));
     }
 
     private static String decodeComponent(String component, Charset charset) {
@@ -346,14 +333,9 @@ final class ApiGatewayFormDecoder {
                 in = ByteBuffer.allocate(leftover.length + array.length).put(leftover).put(array).flip();
             }
             CharBuffer out = CharBuffer.allocate((int) Math.ceil(in.remaining() * (double) decoder.maxCharsPerByte()) + 2);
-            while (true) {
-                CoderResult result = decoder.decode(in, out, endOfInput);
-                if (result.isOverflow()) {
-                    out = grow(out);
-                    continue;
-                }
-                // with replacements, an underflow: the rest is an incomplete character
-                break;
+            // with replacements, the decoding ends in an underflow: the rest is an incomplete character
+            while (decoder.decode(in, out, endOfInput).isOverflow()) {
+                out = grow(out);
             }
             if (endOfInput) {
                 while (decoder.flush(out).isOverflow()) {
@@ -368,6 +350,18 @@ final class ApiGatewayFormDecoder {
             char[] chars = new char[out.remaining()];
             out.get(chars);
             return chars;
+        }
+
+        private static RawFormField urlEncodedField(String pair, Charset charset, boolean encoded) {
+            int equals = pair.indexOf('=');
+            String name = decodeComponent(equals == -1 ? pair : pair.substring(0, equals), charset);
+            String value = equals == -1 ? "" : pair.substring(equals + 1);
+            // validated like the decoded value either way, as on the Netty server: a malformed escape is refused
+            String decoded = decodeComponent(value, charset);
+            if (!encoded) {
+                value = decoded;
+            }
+            return field(new FormFieldMetadata(name, null, null), value.getBytes(charset));
         }
 
         private static CharBuffer grow(CharBuffer out) {
