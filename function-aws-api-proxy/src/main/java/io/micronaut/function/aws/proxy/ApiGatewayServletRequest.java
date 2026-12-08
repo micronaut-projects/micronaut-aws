@@ -240,6 +240,25 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
     }
 
     /**
+     * The API Gateway request a request is, or is the mutable view of, see {@link #mutate()}: its event is the one
+     * Lambda received, which a filter cannot change, e.g. for the claims of its authorizer.
+     *
+     * @param request A request
+     * @return The API Gateway request, or {@code null} if the request is neither an API Gateway request nor a view of one
+     * @since 5.2.0
+     */
+    @Internal
+    public static @Nullable ApiGatewayServletRequest<?, ?, ?> unwrap(@Nullable HttpRequest<?> request) {
+        if (request instanceof ApiGatewayServletRequest<?, ?, ?> apiGatewayRequest) {
+            return apiGatewayRequest;
+        }
+        if (request instanceof ApiGatewayServletRequest<?, ?, ?>.MutableView view) {
+            return view.request();
+        }
+        return null;
+    }
+
+    /**
      * @return The IP address of the client as the event gives it, or {@code null} if unknown
      * @since 5.2.0
      */
