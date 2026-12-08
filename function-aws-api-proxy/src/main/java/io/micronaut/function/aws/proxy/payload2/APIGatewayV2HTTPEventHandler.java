@@ -20,11 +20,16 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayV2HTTPResponse;
 import io.micronaut.context.ApplicationContext;
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.convert.ConversionService;
+import io.micronaut.core.util.SupplierUtil;
+import io.micronaut.http.body.AsyncRequestBodySource;
+import io.micronaut.http.server.binding.AsyncRequestBodyFactory;
 import io.micronaut.function.BinaryTypeConfiguration;
 import io.micronaut.servlet.http.BodyBuilder;
 import io.micronaut.servlet.http.ServletExchange;
 import io.micronaut.servlet.http.ServletHttpHandler;
 import jakarta.inject.Singleton;
+
+import java.util.function.Supplier;
 
 /**
  * Implementation of {@link ServletHttpHandler} for input {@link com.amazonaws.services.lambda.runtime.events.ApplicationLoadBalancerRequestEvent} and response {@link com.amazonaws.services.lambda.runtime.events.ApplicationLoadBalancerResponseEvent}.
@@ -36,8 +41,11 @@ import jakarta.inject.Singleton;
 @Singleton
 public class APIGatewayV2HTTPEventHandler extends ServletHttpHandler<APIGatewayV2HTTPEvent, APIGatewayV2HTTPResponse> {
 
+    private final Supplier<AsyncRequestBodySource> asyncRequestBodySource;
+
     public APIGatewayV2HTTPEventHandler(ApplicationContext applicationContext) {
         super(applicationContext, applicationContext.getBean(ConversionService.class));
+        this.asyncRequestBodySource = SupplierUtil.memoized(() -> applicationContext.findBean(AsyncRequestBodyFactory.class).orElse(null));
     }
 
     @Override
@@ -45,7 +53,7 @@ public class APIGatewayV2HTTPEventHandler extends ServletHttpHandler<APIGatewayV
         APIGatewayV2HTTPEvent request,
         APIGatewayV2HTTPResponse response
     ) {
-        return new APIGatewayV2HTTPEventServletRequest<>(
+        APIGatewayV2HTTPEventServletRequest<Object> exchange = new APIGatewayV2HTTPEventServletRequest<>(
             request,
             new APIGatewayV2HTTPResponseServletResponse<>(
                 getApplicationContext().getConversionService(),
@@ -54,5 +62,7 @@ public class APIGatewayV2HTTPEventHandler extends ServletHttpHandler<APIGatewayV
             applicationContext.getConversionService(),
             applicationContext.getBean(BodyBuilder.class)
         );
+        exchange.setAsyncRequestBodySource(asyncRequestBodySource.get());
+        return exchange;
     }
 }

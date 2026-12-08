@@ -20,11 +20,16 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent
 import io.micronaut.context.ApplicationContext;
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.convert.ConversionService;
+import io.micronaut.core.util.SupplierUtil;
+import io.micronaut.http.body.AsyncRequestBodySource;
+import io.micronaut.http.server.binding.AsyncRequestBodyFactory;
 import io.micronaut.function.BinaryTypeConfiguration;
 import io.micronaut.servlet.http.BodyBuilder;
 import io.micronaut.servlet.http.ServletExchange;
 import io.micronaut.servlet.http.ServletHttpHandler;
 import jakarta.inject.Singleton;
+
+import java.util.function.Supplier;
 
 /**
  * Implementation of {@link ServletHttpHandler} for AWS Gateway Proxy Events.
@@ -36,8 +41,11 @@ import jakarta.inject.Singleton;
 @Singleton
 public class ApiGatewayProxyEventHandler extends ServletHttpHandler<APIGatewayProxyRequestEvent, APIGatewayProxyResponseEvent> {
 
+    private final Supplier<AsyncRequestBodySource> asyncRequestBodySource;
+
     public ApiGatewayProxyEventHandler(ApplicationContext applicationContext) {
         super(applicationContext, applicationContext.getBean(ConversionService.class));
+        this.asyncRequestBodySource = SupplierUtil.memoized(() -> applicationContext.findBean(AsyncRequestBodyFactory.class).orElse(null));
     }
 
     @Override
@@ -45,7 +53,7 @@ public class ApiGatewayProxyEventHandler extends ServletHttpHandler<APIGatewayPr
         APIGatewayProxyRequestEvent request,
         APIGatewayProxyResponseEvent response
     ) {
-        return new ApiGatewayProxyServletRequest<>(
+        ApiGatewayProxyServletRequest<Object> exchange = new ApiGatewayProxyServletRequest<>(
             request,
             new ApiGatewayProxyServletResponse<>(
                 getApplicationContext().getConversionService(),
@@ -54,5 +62,7 @@ public class ApiGatewayProxyEventHandler extends ServletHttpHandler<APIGatewayPr
             applicationContext.getConversionService(),
             applicationContext.getBean(BodyBuilder.class)
         );
+        exchange.setAsyncRequestBodySource(asyncRequestBodySource.get());
+        return exchange;
     }
 }

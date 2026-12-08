@@ -19,10 +19,15 @@ import com.amazonaws.services.lambda.runtime.events.ApplicationLoadBalancerReque
 import com.amazonaws.services.lambda.runtime.events.ApplicationLoadBalancerResponseEvent;
 import io.micronaut.context.ApplicationContext;
 import io.micronaut.core.convert.ConversionService;
+import io.micronaut.core.util.SupplierUtil;
+import io.micronaut.http.body.AsyncRequestBodySource;
+import io.micronaut.http.server.binding.AsyncRequestBodyFactory;
 import io.micronaut.function.BinaryTypeConfiguration;
 import io.micronaut.servlet.http.BodyBuilder;
 import io.micronaut.servlet.http.ServletExchange;
 import io.micronaut.servlet.http.ServletHttpHandler;
+
+import java.util.function.Supplier;
 
 /**
  * Implementation of {@link ServletHttpHandler} for AWS Gateway Proxy Events.
@@ -31,8 +36,12 @@ import io.micronaut.servlet.http.ServletHttpHandler;
  * @since 4.0.0
  */
 public class ApplicationLoadBalancerHandler extends ServletHttpHandler<ApplicationLoadBalancerRequestEvent, ApplicationLoadBalancerResponseEvent> {
+
+    private final Supplier<AsyncRequestBodySource> asyncRequestBodySource;
+
     public ApplicationLoadBalancerHandler(ApplicationContext applicationContext) {
         super(applicationContext, applicationContext.getBean(ConversionService.class));
+        this.asyncRequestBodySource = SupplierUtil.memoized(() -> applicationContext.findBean(AsyncRequestBodyFactory.class).orElse(null));
     }
 
     @Override
@@ -40,7 +49,7 @@ public class ApplicationLoadBalancerHandler extends ServletHttpHandler<Applicati
         ApplicationLoadBalancerRequestEvent request,
         ApplicationLoadBalancerResponseEvent response
     ) {
-        return new ApplicationLoadBalancerServletRequest<>(
+        ApplicationLoadBalancerServletRequest<Object> exchange = new ApplicationLoadBalancerServletRequest<>(
             request,
             new ApplicationLoadBalancerServletResponse<>(
                 getApplicationContext().getConversionService(),
@@ -49,5 +58,7 @@ public class ApplicationLoadBalancerHandler extends ServletHttpHandler<Applicati
             applicationContext.getConversionService(),
             applicationContext.getBean(BodyBuilder.class)
         );
+        exchange.setAsyncRequestBodySource(asyncRequestBodySource.get());
+        return exchange;
     }
 }

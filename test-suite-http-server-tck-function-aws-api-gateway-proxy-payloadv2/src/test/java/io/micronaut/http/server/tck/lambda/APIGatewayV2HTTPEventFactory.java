@@ -23,6 +23,7 @@ import io.micronaut.http.HttpRequest;
 import io.micronaut.http.HttpVersion;
 import io.micronaut.json.JsonMapper;
 
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -68,7 +69,9 @@ public final class APIGatewayV2HTTPEventFactory {
                 RequestContext.Http.HttpBuilder httpBuilder = RequestContext.Http.builder()
                     .withMethod(request.getMethodName())
                     .withPath(request.getPath())
-                    .withUserAgent(request.getHeaders().get(HttpHeaders.USER_AGENT));
+                    .withUserAgent(request.getHeaders().get(HttpHeaders.USER_AGENT))
+                    // the test client, on the same host
+                    .withSourceIp("127.0.0.1");
                 protocol(request.getHttpVersion()).ifPresent(httpBuilder::withProtocol);
                 return RequestContext.builder()
                     .withHttp(httpBuilder.build())
@@ -76,7 +79,16 @@ public final class APIGatewayV2HTTPEventFactory {
             }
 
             @Override
+            public boolean getIsBase64Encoded() {
+                // bytes are sent as they are, whatever the charset of the request
+                return request.getBody().orElse(null) instanceof byte[];
+            }
+
+            @Override
             public String getBody() {
+                if (request.getBody().orElse(null) instanceof byte[] bytes) {
+                    return Base64.getEncoder().encodeToString(bytes);
+                }
                 return request.getBody()
                     .flatMap(b -> BodyUtils.bodyAsString(jsonMapper,
                         () -> request.getContentType().orElse(null),

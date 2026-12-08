@@ -40,6 +40,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.locks.ReentrantLock;
 
 @Internal
 class AwsProxyHttpHandler implements HttpHandler {
@@ -47,6 +48,7 @@ class AwsProxyHttpHandler implements HttpHandler {
 
     APIGatewayV2HTTPEventFunction handler;
     private final ContextProvider contextProvider;
+    private final ReentrantLock invocationLock = new ReentrantLock();
 
     AwsProxyHttpHandler(APIGatewayV2HTTPEventFunction handler) {
         this.handler = handler;
@@ -57,17 +59,40 @@ class AwsProxyHttpHandler implements HttpHandler {
     @Override
     public void handle(HttpExchange httpExchange) throws IOException {
         APIGatewayV2HTTPEvent awsProxyRequest = createAwsProxyRequest(httpExchange);
-        APIGatewayV2HTTPResponse apiGatewayV2HTTPResponse = handler.handleRequest(awsProxyRequest, contextProvider.getContext());
+        APIGatewayV2HTTPResponse apiGatewayV2HTTPResponse;
+        // like a function instance, which handles one event at a time: the function registers the Lambda context of
+        // each event in the application context, which concurrent registrations would corrupt
+        invocationLock.lock();
+        try {
+            apiGatewayV2HTTPResponse = handler.handleRequest(awsProxyRequest, contextProvider.getContext());
+        } finally {
+            invocationLock.unlock();
+        }
         String payload = apiGatewayV2HTTPResponse.getBody();
         String contentLengthObject = apiGatewayV2HTTPResponse.getHeaders().get(HttpHeaders.CONTENT_LENGTH);
         int contentLength = StringUtils.isNotEmpty(contentLengthObject) ? Integer.parseInt(contentLengthObject) : 0;
+        Map<String, List<String>> multiValueHeaders = apiGatewayV2HTTPResponse.getMultiValueHeaders();
         for (String headerName : apiGatewayV2HTTPResponse.getHeaders().keySet()) {
             if (HttpHeaders.CONTENT_LENGTH.equalsIgnoreCase(headerName)) {
                 continue;
             }
-            String headerValue = apiGatewayV2HTTPResponse.getHeaders().get(headerName);
-            List<String> headerValues = List.of(headerValue.split(","));
-            httpExchange.getResponseHeaders().put(headerName, StringUtils.isEmpty(headerValue) ? Collections.emptyList() : headerValues);
+            // every value of the header, e.g. one Set-Cookie header per cookie, as they are: a value may contain a
+            // comma, like the Expires attribute of a cookie
+            List<String> headerValues = multiValueHeaders == null ? null : multiValueHeaders.get(headerName);
+            if (CollectionUtils.isEmpty(headerValues)) {
+                String headerValue = apiGatewayV2HTTPResponse.getHeaders().get(headerName);
+                headerValues = StringUtils.isEmpty(headerValue) ? Collections.emptyList() : List.of(headerValue);
+            }
+            httpExchange.getResponseHeaders().put(headerName, headerValues);
+        }
+        if (HttpMethod.HEAD.name().equals(httpExchange.getRequestMethod())) {
+            // a response to a HEAD request has the headers of the GET response, its length too, and no body
+            if (StringUtils.isNotEmpty(contentLengthObject)) {
+                httpExchange.getResponseHeaders().set(HttpHeaders.CONTENT_LENGTH, contentLengthObject);
+            }
+            httpExchange.sendResponseHeaders(apiGatewayV2HTTPResponse.getStatusCode(), -1);
+            httpExchange.close();
+            return;
         }
         httpExchange.sendResponseHeaders(apiGatewayV2HTTPResponse.getStatusCode(), contentLength);
         if (StringUtils.isNotEmpty(payload)) {
@@ -82,10 +107,23 @@ class AwsProxyHttpHandler implements HttpHandler {
         httpExchange.close();
     }
 
-    private APIGatewayV2HTTPEvent createAwsProxyRequest(HttpExchange httpExchange) {
+    private static String readBody(HttpExchange httpExchange, boolean isBase64Encoded) throws IOException {
+        try (InputStream requestBody = httpExchange.getRequestBody()) {
+            byte[] data = requestBody.readAllBytes();
+            HttpMethod httpMethod = HttpMethod.parse(httpExchange.getRequestMethod());
+            if (!HttpMethod.permitsRequestBody(httpMethod)) {
+                return null;
+            }
+            return isBase64Encoded ? Base64.getEncoder().encodeToString(data) : new String(data);
+        }
+    }
+
+    private APIGatewayV2HTTPEvent createAwsProxyRequest(HttpExchange httpExchange) throws IOException {
         final boolean isBase64Encoded = true;
+        // the whole body, like API Gateway sends it, read even when the route does not read it, so that the
+        // connection can serve the next request
+        final String body = readBody(httpExchange, isBase64Encoded);
         return new APIGatewayV2HTTPEvent() {
-            private String body;
 
             @Override
             public Map<String, String> getHeaders() {
@@ -125,9 +163,11 @@ class AwsProxyHttpHandler implements HttpHandler {
             @Override
             public RequestContext getRequestContext() {
                 RequestContext.Http.HttpBuilder httpBuilder = RequestContext.Http.builder()
-                    .withPath(httpExchange.getRequestURI().getPath())
+                    // the path as it was sent, e.g. with an encoded space or slash
+                    .withPath(httpExchange.getRequestURI().getRawPath())
                     .withMethod(httpExchange.getRequestMethod())
-                    .withProtocol(httpExchange.getProtocol());
+                    .withProtocol(httpExchange.getProtocol())
+                    .withSourceIp(httpExchange.getRemoteAddress().getAddress().getHostAddress());
                 firstHeaderValue(HttpHeaders.USER_AGENT).ifPresent(httpBuilder::withUserAgent);
                 return RequestContext.builder()
                     .withHttp(httpBuilder.build())
@@ -141,19 +181,6 @@ class AwsProxyHttpHandler implements HttpHandler {
 
             @Override
             public String getBody() {
-                if (body == null) {
-                    HttpMethod httpMethod = HttpMethod.parse(httpExchange.getRequestMethod());
-                    if (HttpMethod.permitsRequestBody(httpMethod)) {
-                        try (InputStream requestBody = httpExchange.getRequestBody()) {
-                            byte[] data = requestBody.readAllBytes();
-                            if (isBase64Encoded) {
-                                body = Base64.getEncoder().encodeToString(data);
-                            }
-                        } catch (IOException e) {
-                            // ignore
-                        }
-                    }
-                }
                 return body;
             }
         };

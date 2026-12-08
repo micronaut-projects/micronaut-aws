@@ -18,6 +18,7 @@ package io.micronaut.function.aws.proxy.alb;
 import com.amazonaws.services.lambda.runtime.events.ApplicationLoadBalancerRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.ApplicationLoadBalancerResponseEvent;
 import io.micronaut.core.annotation.Internal;
+import org.jspecify.annotations.Nullable;
 import io.micronaut.core.convert.ConversionService;
 import io.micronaut.function.aws.proxy.ApiGatewayServletRequest;
 import io.micronaut.http.MutableHttpHeaders;
@@ -61,6 +62,11 @@ public class ApplicationLoadBalancerServletRequest<B> extends ApiGatewayServletR
             bodyBuilder
         );
         this.response = response;
+    }
+
+    @Override
+    protected @Nullable String getNativeMethodName() {
+        return requestEvent.getHttpMethod();
     }
 
     @Override
