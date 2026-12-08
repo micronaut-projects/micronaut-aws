@@ -41,6 +41,7 @@ import io.micronaut.http.ServerHttpRequest;
 import io.micronaut.http.HttpRequest;
 import io.micronaut.http.body.AsyncRequestBody;
 import io.micronaut.http.body.AsyncRequestBodySource;
+import io.micronaut.http.body.AvailableByteBody;
 import io.micronaut.http.body.ByteBody;
 import io.micronaut.http.body.ByteBodyFactory;
 import io.micronaut.http.body.CloseableByteBody;
@@ -288,14 +289,7 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
         Charset charset = getCharacterEncoding();
         if (!MediaType.MULTIPART_FORM_DATA_TYPE.matches(contentType)) {
             // each field is decoded once it is read, and only the bytes of that field are held
-            return Flux.defer(() -> {
-                    ApiGatewayFormDecoder.UrlEncodedDecoder decoder = ApiGatewayFormDecoder.urlEncoded(charset, encoded);
-                    return Flux.from(buffers)
-                        .concatMapIterable(decoder::feed, 1)
-                        .concatWith(Flux.defer(() -> Flux.fromIterable(decoder.finish())));
-                })
-                .doOnDiscard(ReadBuffer.class, ReadBuffer::close)
-                .doOnDiscard(RawFormField.class, RawFormField::close);
+            return ApiGatewayFormDecoder.urlEncoded(buffers, charset, encoded);
         }
         return Flux.from(buffers)
             .collect(ByteArrayOutputStream::new, (stream, buffer) -> {
@@ -520,7 +514,20 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
     protected MapListOfStringAndMapStringMutableHttpParameters getParametersFromBody(Map<String, String> queryStringParameters) {
         Map<String, List<String>> bodyParameters = null;
         try {
-            bodyParameters = new QueryStringDecoder(new String(getBodyBytes(), getCharacterEncoding()), false).parameters();
+            byte[] body = getBodyBytes();
+            Charset charset = getCharacterEncoding();
+            if (getContentType().filter(MediaType.APPLICATION_FORM_URLENCODED_TYPE::matches).isPresent()) {
+                // decoded like the fields of the form: unlike in a query, a '#' or a ';' is part of a value
+                bodyParameters = new LinkedHashMap<>();
+                for (RawFormField field : ApiGatewayFormDecoder.decode(MediaType.APPLICATION_FORM_URLENCODED_TYPE, body, charset, false)) {
+                    try (field) {
+                        bodyParameters.computeIfAbsent(field.metadata().name(), name -> new ArrayList<>())
+                            .add(((AvailableByteBody) field.byteBody()).toString(charset));
+                    }
+                }
+            } else {
+                bodyParameters = new QueryStringDecoder(new String(body, charset), false).parameters();
+            }
         } catch (IOException ex) {
             if (log.isDebugEnabled()) {
                 log.debug("Error decoding form data: " + ex.getMessage(), ex);

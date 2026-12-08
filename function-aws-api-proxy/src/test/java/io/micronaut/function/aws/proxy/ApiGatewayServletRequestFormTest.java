@@ -57,6 +57,26 @@ class ApiGatewayServletRequestFormTest {
     }
 
     @Test
+    void aFieldOfAFormReadAtOnceIsOnlyDecodedOnceItIsRequested() {
+        // the whole form is in one buffer, as in an event
+        APIGatewayV2HTTPEventServletRequest<Object> request = request("first=1&second=%zz&third=3");
+
+        // the malformed escape of the second field is never decoded
+        List<String> fields = Flux.from(request.getRawFormFields()).take(1).map(ApiGatewayServletRequestFormTest::text).collectList().block();
+
+        assertEquals(List.of("first=1"), fields);
+    }
+
+    @Test
+    void theParametersOfAFormHaveTheFieldsWithAHashOrASemicolonInTheirValue() {
+        APIGatewayV2HTTPEventServletRequest<Object> request = request("color=#blue&size=large&list=a;b");
+
+        assertEquals("#blue", request.getParameters().get("color"));
+        assertEquals("large", request.getParameters().get("size"));
+        assertEquals("a;b", request.getParameters().get("list"));
+    }
+
+    @Test
     void aFormOfManySmallFieldsCanBeLargerThanTheBufferLimit() {
         int limit = 1024;
         StringBuilder form = new StringBuilder();
