@@ -51,8 +51,18 @@ class APIGatewayV2HTTPEventRequestChangesTest {
         assertEquals(200, response.getStatusCode());
         // the filter read the parameters of the form request
         assertEquals("[a, b, q]", response.getHeaders().get(FILTER_PARAMETERS));
-        // the route of the text request has only the query parameters
-        assertEquals("[q]", response.getBody());
+        // the route of the text request has only the query parameters, with the one the filter added
+        assertEquals("[added, q]|value", response.getBody());
+    }
+
+    @Test
+    void aViewOfAViewHasTheParametersAddedToTheFirstView() {
+        APIGatewayV2HTTPResponse response = handle(event("/changes/twice", "q=query", MediaType.TEXT_PLAIN, "body"));
+        assertEquals(200, response.getStatusCode());
+        // the second view has the parameter added to the first one, and its own
+        assertEquals("first,second", response.getHeaders().get(VIEW));
+        // the route sees the second view the filter continued with
+        assertEquals("query|first,second", response.getBody());
     }
 
     private static APIGatewayV2HTTPEvent event(String path, String query, String contentType, String body) {
@@ -104,8 +114,23 @@ class APIGatewayV2HTTPEventRequestChangesTest {
         @Override
         public Publisher<MutableHttpResponse<?>> doFilter(HttpRequest<?> request, ServerFilterChain chain) {
             String names = new TreeSet<>(request.getParameters().names()).toString();
+            ((MutableHttpRequest<?>) request).getParameters().add("added", "value");
             ((MutableHttpRequest<?>) request).getHeaders().set(HttpHeaders.CONTENT_TYPE, MediaType.TEXT_PLAIN);
             return Publishers.map(chain.proceed(request), response -> response.header(FILTER_PARAMETERS, names));
+        }
+    }
+
+    @Requires(property = "spec.name", value = SPEC_NAME)
+    @Filter("/changes/twice")
+    static class MutateTwiceFilter implements HttpServerFilter {
+        @Override
+        public Publisher<MutableHttpResponse<?>> doFilter(HttpRequest<?> request, ServerFilterChain chain) {
+            MutableHttpRequest<?> first = request.mutate();
+            first.getParameters().add("added", "first");
+            MutableHttpRequest<?> second = first.mutate();
+            second.getParameters().add("added", "second");
+            String added = String.join(",", second.getParameters().getAll("added"));
+            return Publishers.map(chain.proceed(second), response -> response.header(VIEW, added));
         }
     }
 
@@ -120,7 +145,12 @@ class APIGatewayV2HTTPEventRequestChangesTest {
 
         @Post(value = "/parameters", consumes = MediaType.ALL)
         String parameters(HttpRequest<?> request) {
-            return new TreeSet<>(request.getParameters().names()).toString();
+            return new TreeSet<>(request.getParameters().names()) + "|" + request.getParameters().get("added");
+        }
+
+        @Post(value = "/twice", consumes = MediaType.ALL)
+        String twice(HttpRequest<?> request) {
+            return request.getParameters().get("q") + "|" + String.join(",", request.getParameters().getAll("added"));
         }
     }
 }

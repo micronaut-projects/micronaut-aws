@@ -17,6 +17,8 @@ package io.micronaut.function.aws.proxy;
 
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.io.buffer.ByteArrayBufferFactory;
+import io.micronaut.core.io.buffer.ReadBuffer;
+import io.micronaut.core.io.buffer.ReadBufferFactory;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.MediaType;
 import io.micronaut.http.body.stream.AvailableByteArrayBody;
@@ -26,15 +28,19 @@ import io.micronaut.http.multipart.FormFieldMetadata;
 import io.micronaut.http.multipart.RawFormField;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.net.URLDecoder;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 
 /**
- * Decodes the fields of a form from the body of an event, which is always complete: a multipart form with the
- * {@link MultipartReader} of core, a URL-encoded form at its {@code &}.
+ * Decodes the fields of a form from the body of an event: a multipart form, which is always complete, with the
+ * {@link MultipartReader} of core, a URL-encoded form at its {@code &} as its bytes are read, see
+ * {@link UrlEncodedDecoder}.
  *
  * @author Denis Stepanov
  * @since 5.2.0
@@ -56,26 +62,24 @@ final class ApiGatewayFormDecoder {
         if (MediaType.MULTIPART_FORM_DATA_TYPE.matches(contentType)) {
             return multipart(contentType, bytes);
         }
-        return urlEncoded(bytes, charset, encoded);
-    }
-
-    private static List<RawFormField> urlEncoded(byte[] bytes, Charset charset, boolean encoded) {
-        List<RawFormField> fields = new ArrayList<>();
-        for (String pair : new String(bytes, charset).split("&")) {
-            if (pair.isEmpty()) {
-                continue;
-            }
-            int equals = pair.indexOf('=');
-            String name = decodeComponent(equals == -1 ? pair : pair.substring(0, equals), charset);
-            String value = equals == -1 ? "" : pair.substring(equals + 1);
-            // validated like the decoded value either way, as on the Netty server: a malformed escape is refused
-            String decoded = decodeComponent(value, charset);
-            if (!encoded) {
-                value = decoded;
-            }
-            fields.add(field(new FormFieldMetadata(name, null, null), value.getBytes(charset)));
+        UrlEncodedDecoder decoder = urlEncoded(charset, encoded);
+        List<RawFormField> fields = new ArrayList<>(decoder.feed(ReadBufferFactory.getJdkFactory().adapt(bytes)));
+        try {
+            fields.addAll(decoder.finish());
+        } catch (RuntimeException e) {
+            fields.forEach(RawFormField::close);
+            throw e;
         }
         return fields;
+    }
+
+    /**
+     * @param charset The charset of the form
+     * @param encoded Whether the values are kept as they appear in the body
+     * @return A decoder of the fields of a URL-encoded form, for the bytes of one form
+     */
+    static UrlEncodedDecoder urlEncoded(Charset charset, boolean encoded) {
+        return new UrlEncodedDecoder(charset, encoded);
     }
 
     private static List<RawFormField> multipart(MediaType contentType, byte[] bytes) {
@@ -98,11 +102,118 @@ final class ApiGatewayFormDecoder {
         return new RawFormField(metadata, AvailableByteArrayBody.create(ByteArrayBufferFactory.INSTANCE, content));
     }
 
+    private static RawFormField urlEncodedField(String pair, Charset charset, boolean encoded) {
+        int equals = pair.indexOf('=');
+        String name = decodeComponent(equals == -1 ? pair : pair.substring(0, equals), charset);
+        String value = equals == -1 ? "" : pair.substring(equals + 1);
+        // validated like the decoded value either way, as on the Netty server: a malformed escape is refused
+        String decoded = decodeComponent(value, charset);
+        if (!encoded) {
+            value = decoded;
+        }
+        return field(new FormFieldMetadata(name, null, null), value.getBytes(charset));
+    }
+
     private static String decodeComponent(String component, Charset charset) {
         try {
             return URLDecoder.decode(component, charset);
         } catch (IllegalArgumentException e) {
             throw new HttpStatusException(HttpStatus.BAD_REQUEST, "The form has a malformed escape: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Decodes the fields of a URL-encoded form as its bytes are read, like the Netty server: a field is decoded once
+     * its {@code &}, or the end of the form, is read, and only the bytes of the field being read are held, never the
+     * whole form.
+     */
+    static final class UrlEncodedDecoder {
+
+        private final Charset charset;
+        private final boolean encoded;
+        /**
+         * Whether a {@code &} is the byte {@code 0x26} in the charset, as in any ASCII-compatible one: otherwise the
+         * form is only split once it is read.
+         */
+        private final boolean splitsAtBytes;
+        private final ByteArrayOutputStream pending = new ByteArrayOutputStream();
+
+        private UrlEncodedDecoder(Charset charset, boolean encoded) {
+            this.charset = charset;
+            this.encoded = encoded;
+            this.splitsAtBytes = Arrays.equals("&=".getBytes(charset), new byte[]{'&', '='});
+        }
+
+        /**
+         * @param buffer The next bytes of the form, released by this method
+         * @return The fields they end
+         */
+        List<RawFormField> feed(ReadBuffer buffer) {
+            List<RawFormField> fields = new ArrayList<>();
+            try (buffer) {
+                if (!splitsAtBytes) {
+                    buffer.transferTo(pending);
+                    return fields;
+                }
+                // the bytes are read where they are if possible, rather than copied
+                if (buffer.useFastHeapBuffer(bytes -> {
+                    scan(bytes.array(), bytes.arrayOffset() + bytes.position(), bytes.arrayOffset() + bytes.limit(), fields);
+                    return Boolean.TRUE;
+                }) == null) {
+                    byte[] array = buffer.toArray();
+                    scan(array, 0, array.length, fields);
+                }
+                return fields;
+            } catch (IOException e) {
+                fields.forEach(RawFormField::close);
+                throw new UncheckedIOException(e);
+            } catch (RuntimeException e) {
+                fields.forEach(RawFormField::close);
+                throw e;
+            }
+        }
+
+        /**
+         * @return The fields the end of the form ends
+         */
+        List<RawFormField> finish() {
+            List<RawFormField> fields = new ArrayList<>();
+            if (splitsAtBytes) {
+                pair(fields);
+                return fields;
+            }
+            try {
+                for (String pair : pending.toString(charset).split("&")) {
+                    if (!pair.isEmpty()) {
+                        fields.add(urlEncodedField(pair, charset, encoded));
+                    }
+                }
+            } catch (RuntimeException e) {
+                fields.forEach(RawFormField::close);
+                throw e;
+            }
+            pending.reset();
+            return fields;
+        }
+
+        private void scan(byte[] array, int from, int end, List<RawFormField> fields) {
+            int start = from;
+            for (int i = start; i < end; i++) {
+                if (array[i] == '&') {
+                    pending.write(array, start, i - start);
+                    pair(fields);
+                    start = i + 1;
+                }
+            }
+            pending.write(array, start, end - start);
+        }
+
+        private void pair(List<RawFormField> fields) {
+            if (pending.size() > 0) {
+                String pair = pending.toString(charset);
+                pending.reset();
+                fields.add(urlEncodedField(pair, charset, encoded));
+            }
         }
     }
 }
