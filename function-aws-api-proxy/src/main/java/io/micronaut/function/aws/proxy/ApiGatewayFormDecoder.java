@@ -19,22 +19,29 @@ import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.io.buffer.ByteArrayBufferFactory;
 import io.micronaut.core.io.buffer.ReadBuffer;
 import io.micronaut.core.io.buffer.ReadBufferFactory;
+import io.micronaut.core.util.ArrayUtils;
 import io.micronaut.http.HttpStatus;
 import io.micronaut.http.MediaType;
 import io.micronaut.http.body.stream.AvailableByteArrayBody;
 import io.micronaut.http.exceptions.HttpStatusException;
+import io.micronaut.http.form.MalformedMultipartException;
 import io.micronaut.http.form.MultipartReader;
 import io.micronaut.http.multipart.FormFieldMetadata;
 import io.micronaut.http.multipart.RawFormField;
+import org.jspecify.annotations.Nullable;
 import org.reactivestreams.Publisher;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Flux;
 
-import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.net.URLDecoder;
 import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Iterator;
@@ -43,8 +50,8 @@ import java.util.NoSuchElementException;
 import java.util.Set;
 
 /**
- * Decodes the fields of a form from the body of an event: a multipart form, which is always complete, with the
- * {@link MultipartReader} of core, a URL-encoded form at its {@code &} as its bytes are read, see
+ * Decodes the fields of a form from the body of an event as its bytes are read: a multipart form with the
+ * {@link MultipartReader} of core, see {@link MultipartDecoder}, a URL-encoded form at its {@code &}, see
  * {@link UrlEncodedDecoder}.
  *
  * @author Denis Stepanov
@@ -52,6 +59,8 @@ import java.util.Set;
  */
 @Internal
 final class ApiGatewayFormDecoder {
+
+    private static final Logger LOG = LoggerFactory.getLogger(ApiGatewayFormDecoder.class);
 
     /**
      * The canonical names of the charsets besides ISO-8859-x and windows-125x in which a {@code 0x26} byte is always a
@@ -69,10 +78,12 @@ final class ApiGatewayFormDecoder {
      * @param charset     The charset of a URL-encoded form
      * @param encoded     Whether the values of a URL-encoded form are kept as they appear in the body
      * @return The fields, in the order of the form
+     * @throws IllegalArgumentException for a multipart form, which is decoded as it is read, see
+     * {@link #multipart(Publisher, MediaType, MultipartReader.Limits)}
      */
     static List<RawFormField> decode(MediaType contentType, byte[] bytes, Charset charset, boolean encoded) {
         if (MediaType.MULTIPART_FORM_DATA_TYPE.matches(contentType)) {
-            return multipart(contentType, bytes);
+            throw new IllegalArgumentException("A multipart form is decoded as it is read");
         }
         UrlEncodedDecoder decoder = urlEncoded(charset, encoded);
         List<RawFormField> fields = new ArrayList<>();
@@ -112,20 +123,47 @@ final class ApiGatewayFormDecoder {
             .doOnDiscard(RawFormField.class, RawFormField::close);
     }
 
-    private static List<RawFormField> multipart(MediaType contentType, byte[] bytes) {
-        List<RawFormField> fields = new ArrayList<>();
-        try (MultipartReader reader = MultipartReader.of(new ByteArrayInputStream(bytes), contentType, MultipartReader.Limits.UNLIMITED)) {
-            MultipartReader.Part part;
-            while ((part = reader.next()) != null) {
-                byte[] content = part.body().readAllBytes();
-                FormFieldMetadata metadata = new FormFieldMetadata(part.name(), part.fileName(), part.contentType().orElse(null), part.headers());
-                fields.add(field(metadata, content));
-            }
-        } catch (IllegalArgumentException | IOException e) {
-            fields.forEach(RawFormField::close);
-            throw new HttpStatusException(HttpStatus.BAD_REQUEST, "The multipart form cannot be decoded: " + e.getMessage());
+    /**
+     * @param buffers     The bytes of a multipart form, released by the returned publisher
+     * @param contentType The content type of the form, with its boundary
+     * @param limits      The limits of the form
+     * @return The parts, each read once the bytes up to its end are read and it is requested
+     */
+    static Flux<RawFormField> multipart(Publisher<ReadBuffer> buffers, MediaType contentType, MultipartReader.Limits limits) {
+        return Flux.defer(() -> {
+                MultipartDecoder decoder;
+                try {
+                    decoder = new MultipartDecoder(contentType, limits);
+                } catch (IllegalArgumentException e) {
+                    // no valid boundary
+                    return Flux.error(multipartFailure(e));
+                }
+                return Flux.from(buffers)
+                    .concatMapIterable(decoder::feed, 1)
+                    .concatWith(Flux.defer(() -> Flux.fromIterable(decoder.finish())));
+            })
+            .doOnDiscard(ReadBuffer.class, ReadBuffer::close)
+            .doOnDiscard(RawFormField.class, RawFormField::close);
+    }
+
+    /**
+     * @param e The failure of the multipart reader
+     * @return The failure to answer: a malformed body is a bad request, whose details are only logged
+     */
+    private static RuntimeException multipartFailure(Exception e) {
+        if (e instanceof RuntimeException runtime && !(e instanceof IllegalArgumentException)) {
+            // e.g. a ContentLengthExceededException of a limit
+            return runtime;
         }
-        return fields;
+        if (e instanceof MalformedMultipartException || e instanceof IllegalArgumentException) {
+            if (LOG.isDebugEnabled()) {
+                LOG.debug("Malformed multipart form body: {}", e.getMessage(), e);
+            }
+            HttpStatusException badRequest = new HttpStatusException(HttpStatus.BAD_REQUEST, "Malformed form body");
+            badRequest.initCause(e);
+            return badRequest;
+        }
+        return new UncheckedIOException((IOException) e);
     }
 
     private static RawFormField field(FormFieldMetadata metadata, byte[] content) {
@@ -277,6 +315,223 @@ final class ApiGatewayFormDecoder {
                 ready = false;
                 return pendingField();
             }
+        }
+    }
+
+    /**
+     * Decodes the parts of a multipart form as its bytes are read, with the {@link MultipartReader} of core: a part
+     * is read once the bytes up to the boundary that ends it are read, and only when it is requested, so that the
+     * limits of the form and the limits and the cancellation of the binders stop the reading of the rest. The
+     * reader is only given the bytes read so far, which are held until it read them.
+     */
+    static final class MultipartDecoder {
+
+        private static final byte CR = '\r';
+        private static final byte LF = '\n';
+        private static final byte DASH = '-';
+
+        private final MultipartReader reader;
+        private final Input input = new Input();
+        /**
+         * {@code CRLF--boundary}.
+         */
+        private final byte[] delimiter;
+        /**
+         * The bytes read after the last position scanned for a delimiter: fewer than a delimiter and the two bytes
+         * that tell whether it is the close delimiter. Like for the reader, the first delimiter need not be preceded
+         * by a line break, so the scan starts as if it were.
+         */
+        private byte[] window = {CR, LF};
+        /**
+         * The number of delimiters read, up to the close delimiter.
+         */
+        private int delimiters;
+        private boolean closeDelimiterRead;
+        private int parts;
+
+        /**
+         * @param contentType The content type of the form, with its boundary
+         * @param limits      The limits of the form
+         * @throws IllegalArgumentException if the content type has no valid boundary
+         */
+        MultipartDecoder(MediaType contentType, MultipartReader.Limits limits) {
+            this.reader = MultipartReader.of(input, contentType, limits);
+            this.delimiter = ("\r\n--" + contentType.getParametersMap().get("boundary")).getBytes(StandardCharsets.ISO_8859_1);
+        }
+
+        /**
+         * @param buffer The next bytes of the form, released by this method
+         * @return The parts the bytes read so far end, each read once it is iterated to: the returned iterable is to
+         * be iterated once, and before the next bytes are fed
+         */
+        Iterable<RawFormField> feed(ReadBuffer buffer) {
+            byte[] array;
+            try (buffer) {
+                array = buffer.toArray();
+            }
+            if (array.length == 0) {
+                return Collections.emptyList();
+            }
+            input.add(array);
+            scan(array);
+            // not a collection, so that an iteration cancelled after a part does not read the rest
+            return () -> new Iterator<>() {
+                @Override
+                public boolean hasNext() {
+                    // the next part ends at the delimiter after the one it starts with
+                    return parts + 2 <= delimiters;
+                }
+
+                @Override
+                public RawFormField next() {
+                    if (!hasNext()) {
+                        throw new NoSuchElementException();
+                    }
+                    RawFormField field = readPart();
+                    if (field == null) {
+                        // the reader found the end of the form before the delimiter of the part, e.g. in its headers
+                        throw multipartFailure(new MalformedMultipartException("The multipart body ended before a part that follows"));
+                    }
+                    return field;
+                }
+            };
+        }
+
+        /**
+         * @return The parts after the end of the form is read, each read once it is iterated to
+         */
+        Iterable<RawFormField> finish() {
+            input.complete();
+            return () -> new Iterator<>() {
+                private @Nullable RawFormField next;
+                private boolean done;
+
+                @Override
+                public boolean hasNext() {
+                    if (next == null && !done) {
+                        next = readPart();
+                        done = next == null;
+                    }
+                    return next != null;
+                }
+
+                @Override
+                public RawFormField next() {
+                    if (!hasNext()) {
+                        throw new NoSuchElementException();
+                    }
+                    RawFormField field = next;
+                    next = null;
+                    return field;
+                }
+            };
+        }
+
+        private @Nullable RawFormField readPart() {
+            try {
+                MultipartReader.Part part = reader.next();
+                if (part == null) {
+                    return null;
+                }
+                byte[] content = part.body().readAllBytes();
+                parts++;
+                return field(new FormFieldMetadata(part.name(), part.fileName(), part.contentType().orElse(null), part.headers()), content);
+            } catch (IOException | RuntimeException e) {
+                throw multipartFailure(e);
+            }
+        }
+
+        /**
+         * Counts the delimiters in the bytes read so far, up to the close delimiter.
+         */
+        private void scan(byte[] array) {
+            if (closeDelimiterRead) {
+                return;
+            }
+            int length = window.length + array.length;
+            int i = 0;
+            while (i + delimiter.length + 2 <= length) {
+                if (delimiterAt(array, i)) {
+                    delimiters++;
+                    if (byteAt(array, i + delimiter.length) == DASH && byteAt(array, i + delimiter.length + 1) == DASH) {
+                        closeDelimiterRead = true;
+                        window = ArrayUtils.EMPTY_BYTE_ARRAY;
+                        return;
+                    }
+                    i += delimiter.length;
+                } else {
+                    i++;
+                }
+            }
+            byte[] rest = new byte[length - i];
+            for (int j = 0; j < rest.length; j++) {
+                rest[j] = byteAt(array, i + j);
+            }
+            window = rest;
+        }
+
+        private boolean delimiterAt(byte[] array, int index) {
+            for (int j = 0; j < delimiter.length; j++) {
+                if (byteAt(array, index + j) != delimiter[j]) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        /**
+         * @return The byte at the index in the window followed by the array
+         */
+        private byte byteAt(byte[] array, int index) {
+            return index < window.length ? window[index] : array[index - window.length];
+        }
+    }
+
+    /**
+     * The bytes of a multipart form read so far, for the {@link MultipartReader}. A part is only read once the
+     * delimiter that ends it is read, so the reader only asks for more bytes than were read for a malformed part,
+     * e.g. one whose headers do not end before that delimiter.
+     */
+    private static final class Input extends InputStream {
+
+        private final ArrayDeque<byte[]> arrays = new ArrayDeque<>();
+        private int position;
+        private boolean complete;
+
+        void add(byte[] array) {
+            arrays.add(array);
+        }
+
+        void complete() {
+            complete = true;
+        }
+
+        @Override
+        public int read() throws IOException {
+            byte[] one = new byte[1];
+            return read(one, 0, 1) == -1 ? -1 : one[0] & 0xFF;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            if (len == 0) {
+                return 0;
+            }
+            byte[] head = arrays.peekFirst();
+            if (head == null) {
+                if (complete) {
+                    return -1;
+                }
+                throw new MalformedMultipartException("A part of the multipart body does not end at the delimiter that follows it");
+            }
+            int n = Math.min(len, head.length - position);
+            System.arraycopy(head, position, b, off, n);
+            position += n;
+            if (position == head.length) {
+                arrays.pollFirst();
+                position = 0;
+            }
+            return n;
         }
     }
 }

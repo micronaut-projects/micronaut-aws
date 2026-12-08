@@ -1,0 +1,106 @@
+package io.micronaut.function.aws.proxy.payload2;
+
+import com.amazonaws.services.lambda.runtime.events.APIGatewayV2HTTPEvent;
+import com.amazonaws.services.lambda.runtime.events.APIGatewayV2HTTPResponse;
+import io.micronaut.context.ApplicationContext;
+import io.micronaut.context.annotation.Requires;
+import io.micronaut.core.util.StringUtils;
+import io.micronaut.function.aws.proxy.utils.MockContext;
+import io.micronaut.http.HttpHeaders;
+import io.micronaut.http.MediaType;
+import io.micronaut.http.annotation.Body;
+import io.micronaut.http.annotation.Controller;
+import io.micronaut.http.annotation.Post;
+import org.junit.jupiter.api.Test;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.TreeMap;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+
+/**
+ * The limits of the server for a multipart form.
+ */
+class APIGatewayV2HTTPEventMultipartTest {
+
+    private static final String SPEC_NAME = "APIGatewayV2HTTPEventMultipartTest";
+    private static final String BOUNDARY = "boundary42";
+
+    @Test
+    void aFormWithAsManyPartsAsTheLimitIsRead() {
+        APIGatewayV2HTTPResponse response = handle(form(128, "v"), Map.of());
+        assertEquals(200, response.getStatusCode());
+        assertEquals("128", response.getBody());
+    }
+
+    @Test
+    void aFormWithMorePartsThanTheLimitIsRefused() {
+        APIGatewayV2HTTPResponse response = handle(form(129, "v"), Map.of());
+        assertEquals(413, response.getStatusCode());
+    }
+
+    @Test
+    void aPartLargerThanTheLimitsOfTheServerIsRefused() {
+        Map<String, Object> limits = Map.of("micronaut.server.max-request-buffer-size", "1KB", "micronaut.server.multipart.max-file-size", "1KB");
+        assertEquals(200, handle(form(1, "v".repeat(100)), limits).getStatusCode());
+        assertEquals(413, handle(form(1, "v".repeat(1025)), limits).getStatusCode());
+    }
+
+    @Test
+    void aPartWithHeadersLargerThanTheLimitIsRefused() {
+        String body = "--" + BOUNDARY + "\r\nContent-Disposition: form-data; name=\"a\"\r\nX-Long: " + "x".repeat(8192) + "\r\n\r\n1\r\n--" + BOUNDARY + "--\r\n";
+        APIGatewayV2HTTPResponse response = handle(body, Map.of());
+        assertEquals(413, response.getStatusCode());
+    }
+
+    @Test
+    void aMalformedFormIsABadRequestThatDoesNotTellTheDetailsOfTheParser() {
+        String body = "--" + BOUNDARY + "\r\nnot a header\r\n\r\n1\r\n--" + BOUNDARY + "--\r\n";
+        APIGatewayV2HTTPResponse response = handle(body, Map.of());
+        assertEquals(400, response.getStatusCode());
+        assertFalse(response.getBody().contains("not a header"), response.getBody());
+        assertFalse(response.getBody().contains("Malformed multipart header"), response.getBody());
+    }
+
+    private static String form(int parts, String value) {
+        StringBuilder form = new StringBuilder();
+        for (int i = 0; i < parts; i++) {
+            form.append("--").append(BOUNDARY).append("\r\nContent-Disposition: form-data; name=\"field").append(i).append("\"\r\n\r\n").append(value).append("\r\n");
+        }
+        return form.append("--").append(BOUNDARY).append("--\r\n").toString();
+    }
+
+    private static APIGatewayV2HTTPResponse handle(String body, Map<String, Object> properties) {
+        APIGatewayV2HTTPEvent event = new APIGatewayV2HTTPEvent();
+        event.setVersion("2.0");
+        event.setRouteKey("$default");
+        event.setRawPath("/multipart");
+        event.setHeaders(Map.of(HttpHeaders.CONTENT_TYPE, MediaType.MULTIPART_FORM_DATA + "; boundary=" + BOUNDARY));
+        event.setBody(body);
+        APIGatewayV2HTTPEvent.RequestContext.Http http = new APIGatewayV2HTTPEvent.RequestContext.Http();
+        http.setMethod("POST");
+        http.setPath("/multipart");
+        http.setProtocol("HTTP/1.1");
+        APIGatewayV2HTTPEvent.RequestContext context = new APIGatewayV2HTTPEvent.RequestContext();
+        context.setHttp(http);
+        event.setRequestContext(context);
+        Map<String, Object> config = new HashMap<>(properties);
+        config.put("micronaut.security.enabled", StringUtils.FALSE);
+        config.put("spec.name", SPEC_NAME);
+        try (APIGatewayV2HTTPEventFunction handler = new APIGatewayV2HTTPEventFunction(ApplicationContext.builder().properties(config).build())) {
+            return handler.handleRequest(event, new MockContext());
+        }
+    }
+
+    @Requires(property = "spec.name", value = SPEC_NAME)
+    @Controller("/multipart")
+    static class MultipartController {
+
+        @Post(consumes = MediaType.MULTIPART_FORM_DATA, produces = MediaType.TEXT_PLAIN)
+        String fields(@Body Map<String, String> form) {
+            return String.valueOf(new TreeMap<>(form).size());
+        }
+    }
+}

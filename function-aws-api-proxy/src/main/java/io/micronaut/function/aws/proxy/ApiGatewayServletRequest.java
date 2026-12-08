@@ -49,6 +49,8 @@ import io.micronaut.http.body.DirectByteBodyAccess;
 import io.micronaut.http.body.InternalByteBody;
 import io.micronaut.http.body.stream.BodySizeLimits;
 import io.micronaut.http.form.FormCapableHttpRequest;
+import io.micronaut.http.form.MultipartReader;
+import io.micronaut.http.server.HttpServerConfiguration;
 import io.micronaut.http.multipart.RawFormField;
 import io.micronaut.http.cookie.Cookie;
 import io.micronaut.http.cookie.Cookies;
@@ -64,15 +66,12 @@ import io.micronaut.web.router.MethodBasedRouteInfo;
 import io.micronaut.web.router.RouteAttributes;
 import org.reactivestreams.Publisher;
 import org.slf4j.Logger;
-import reactor.core.publisher.Flux;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -109,6 +108,8 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
 
     private static final Set<Class<?>> RAW_BODY_TYPES = CollectionUtils.setOf(String.class, byte[].class, ByteBuffer.class, InputStream.class);
     private static final String SLASH = "/";
+    private static final int MAX_MULTIPART_PARTS = 128;
+    private static final int MAX_MULTIPART_HEADER_SIZE = 8192;
 
     protected ConversionService conversionService;
     protected final REQ requestEvent;
@@ -136,6 +137,7 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
     private final AtomicReference<ByteBody> byteBody = new AtomicReference<>();
     private AsyncRequestBodySource asyncRequestBodySource;
     private BodySizeLimits bodySizeLimits = BodySizeLimits.UNLIMITED;
+    private MultipartReader.Limits multipartLimits = MultipartReader.Limits.UNLIMITED;
     private final ConcurrentLinkedQueue<Runnable> disposalResources = new ConcurrentLinkedQueue<>();
 
     private ByteArrayByteBuffer<T> servletByteBuffer;
@@ -205,6 +207,36 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
      */
     public void setBodySizeLimits(BodySizeLimits bodySizeLimits) {
         this.bodySizeLimits = Objects.requireNonNull(bodySizeLimits, "Body size limits cannot be null");
+    }
+
+    /**
+     * Sets the limits of the server for a multipart form body of this request, see
+     * {@link #multipartLimits(HttpServerConfiguration)}: a form that exceeds them is refused as it is read.
+     *
+     * @param multipartLimits The limits
+     * @since 5.2.0
+     */
+    public void setMultipartLimits(MultipartReader.Limits multipartLimits) {
+        this.multipartLimits = Objects.requireNonNull(multipartLimits, "Multipart limits cannot be null");
+    }
+
+    /**
+     * The limits of a multipart form body from the configuration of the server, like on the Netty server: at most
+     * {@value #MAX_MULTIPART_PARTS} parts (the default {@code micronaut.server.netty.form-max-fields}), at most
+     * {@value #MAX_MULTIPART_HEADER_SIZE} bytes of headers per part (the default
+     * {@code micronaut.server.netty.max-header-size}), parts no larger than {@code micronaut.server.multipart.max-file-size}
+     * or {@code micronaut.server.max-request-buffer-size}, whichever is larger, since the binders hold a file to the
+     * former and a field to the latter, and a form no larger than {@code micronaut.server.max-request-size}.
+     *
+     * @param configuration The configuration of the server, {@code null} for the defaults
+     * @return The limits
+     * @since 5.2.0
+     */
+    public static MultipartReader.Limits multipartLimits(@Nullable HttpServerConfiguration configuration) {
+        long maxFileSize = configuration == null ? HttpServerConfiguration.MultipartConfiguration.DEFAULT_MAX_FILE_SIZE : configuration.getMultipart().getMaxFileSize();
+        long maxBufferSize = configuration == null ? HttpServerConfiguration.DEFAULT_MAX_REQUEST_BUFFER_SIZE : configuration.getMaxRequestBufferSize();
+        long maxRequestSize = configuration == null ? HttpServerConfiguration.DEFAULT_MAX_REQUEST_SIZE : configuration.getMaxRequestSize();
+        return new MultipartReader.Limits(MAX_MULTIPART_PARTS, MAX_MULTIPART_HEADER_SIZE, Math.max(maxFileSize, maxBufferSize), maxRequestSize);
     }
 
     /**
@@ -291,16 +323,8 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
             // each field is decoded once it is read, and only the bytes of that field are held
             return ApiGatewayFormDecoder.urlEncoded(buffers, charset, encoded);
         }
-        return Flux.from(buffers)
-            .collect(ByteArrayOutputStream::new, (stream, buffer) -> {
-                try (buffer) {
-                    buffer.transferTo(stream);
-                } catch (IOException e) {
-                    throw new UncheckedIOException(e);
-                }
-            })
-            .flatMapMany(stream -> Flux.fromIterable(ApiGatewayFormDecoder.decode(contentType, stream.toByteArray(), charset, encoded)))
-            .doOnDiscard(RawFormField.class, RawFormField::close);
+        // each part is read once the bytes up to its end are read, and held to the limits of the server
+        return ApiGatewayFormDecoder.multipart(buffers, contentType, multipartLimits);
     }
 
     @Override

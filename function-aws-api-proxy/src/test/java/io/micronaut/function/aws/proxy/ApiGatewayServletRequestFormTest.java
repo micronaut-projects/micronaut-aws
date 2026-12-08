@@ -35,6 +35,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class ApiGatewayServletRequestFormTest {
 
+    private static final String MULTIPART = MediaType.MULTIPART_FORM_DATA + "; boundary=" + ApiGatewayFormDecoderTest.BOUNDARY;
+
     @Test
     void eachFieldOfAUrlEncodedFormIsDecodedOnceItIsRead() {
         APIGatewayV2HTTPEventServletRequest<Object> request = request("");
@@ -117,9 +119,47 @@ class ApiGatewayServletRequestFormTest {
         }
     }
 
+    @Test
+    void aPartOfAMultipartFormIsReadOnceTheBoundaryThatEndsItIsRead() {
+        APIGatewayV2HTTPEventServletRequest<Object> request = request(MULTIPART, "");
+        Sinks.Many<ReadBuffer> bytes = Sinks.many().unicast().onBackpressureBuffer();
+        ByteBody body = request.byteBodyFactory().adapt(bytes.asFlux());
+        List<String> fields = new CopyOnWriteArrayList<>();
+        AtomicBoolean complete = new AtomicBoolean();
+        Flux.from(request.getRawFormFields(body))
+            .doOnComplete(() -> complete.set(true))
+            .subscribe(field -> fields.add(text(field)));
+
+        String form = new String(ApiGatewayFormDecoderTest.multipart(ApiGatewayFormDecoderTest.part("first", "1"), ApiGatewayFormDecoderTest.part("second", "2")), StandardCharsets.UTF_8);
+        int second = form.indexOf("Content-Disposition", form.indexOf("Content-Disposition") + 1);
+        // the first part and the boundary after it, but not the rest of the form
+        bytes.tryEmitNext(buffer(request, form.substring(0, second)));
+        assertEquals(List.of("first=1"), fields);
+        bytes.tryEmitNext(buffer(request, form.substring(second)));
+        assertEquals(List.of("first=1", "second=2"), fields);
+        assertTrue(!complete.get());
+        bytes.tryEmitComplete();
+        assertTrue(complete.get());
+    }
+
+    @Test
+    void aPartOfAMultipartFormReadAtOnceIsOnlyReadOnceItIsRequested() {
+        // the whole form is in one buffer, as in an event, and its second part is malformed
+        APIGatewayV2HTTPEventServletRequest<Object> request = request(MULTIPART,
+            new String(ApiGatewayFormDecoderTest.multipart(ApiGatewayFormDecoderTest.part("first", "1"), "malformed header\r\n\r\n2"), StandardCharsets.UTF_8));
+
+        List<String> fields = Flux.from(request.getRawFormFields()).take(1).map(ApiGatewayServletRequestFormTest::text).collectList().block();
+
+        assertEquals(List.of("first=1"), fields);
+    }
+
     private static APIGatewayV2HTTPEventServletRequest<Object> request(String body) {
+        return request(MediaType.APPLICATION_FORM_URLENCODED, body);
+    }
+
+    private static APIGatewayV2HTTPEventServletRequest<Object> request(String contentType, String body) {
         APIGatewayV2HTTPEvent event = new APIGatewayV2HTTPEvent();
-        event.setHeaders(Map.of(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_FORM_URLENCODED));
+        event.setHeaders(Map.of(HttpHeaders.CONTENT_TYPE, contentType));
         event.setBody(body);
         event.setRequestContext(APIGatewayV2HTTPEvent.RequestContext.builder()
             .withHttp(APIGatewayV2HTTPEvent.RequestContext.Http.builder().withMethod("POST").withPath("/form").build())

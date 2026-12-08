@@ -22,7 +22,10 @@ import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.convert.ConversionService;
 import io.micronaut.core.util.SupplierUtil;
 import io.micronaut.http.body.AsyncRequestBodySource;
+import io.micronaut.function.aws.proxy.ApiGatewayServletRequest;
 import io.micronaut.http.body.stream.BodySizeLimits;
+import io.micronaut.http.form.MultipartReader;
+import io.micronaut.http.server.HttpServerConfiguration;
 import io.micronaut.http.server.binding.AsyncRequestBodyFactory;
 import io.micronaut.function.BinaryTypeConfiguration;
 import io.micronaut.servlet.http.BodyBuilder;
@@ -44,6 +47,8 @@ public class APIGatewayV2HTTPEventHandler extends ServletHttpHandler<APIGatewayV
 
     private final Supplier<AsyncRequestBodySource> asyncRequestBodySource;
     private final Supplier<BodySizeLimits> bodySizeLimits = SupplierUtil.memoized(this::bodySizeLimits);
+    private final Supplier<MultipartReader.Limits> multipartLimits = SupplierUtil.memoized(() ->
+        ApiGatewayServletRequest.multipartLimits(getApplicationContext().findBean(HttpServerConfiguration.class).orElse(null)));
 
     public APIGatewayV2HTTPEventHandler(ApplicationContext applicationContext) {
         super(applicationContext, applicationContext.getBean(ConversionService.class));
@@ -66,6 +71,7 @@ public class APIGatewayV2HTTPEventHandler extends ServletHttpHandler<APIGatewayV
         );
         exchange.setAsyncRequestBodySource(asyncRequestBodySource.get());
         exchange.setBodySizeLimits(bodySizeLimits.get());
+        exchange.setMultipartLimits(multipartLimits.get());
         return exchange;
     }
 }
