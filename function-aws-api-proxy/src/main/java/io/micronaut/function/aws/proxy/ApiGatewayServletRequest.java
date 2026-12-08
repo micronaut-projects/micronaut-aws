@@ -80,6 +80,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
@@ -112,8 +113,8 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
      * Whether a filter set the body, even to {@code null}: the bytes of the event are then no longer the body.
      */
     private boolean bodySet;
-    private volatile MutableHttpHeaders headers;
-    private volatile MutableHttpParameters parameters;
+    private final AtomicReference<MutableHttpHeaders> headers = new AtomicReference<>();
+    private final AtomicReference<MutableHttpParameters> parameters = new AtomicReference<>();
     /**
      * Whether a filter changed the URI: the query parameters are then those of the new URI.
      */
@@ -121,7 +122,7 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
     /**
      * The bytes of the event as one body, so that a read of them is seen by every reader, e.g. a filter and a route.
      */
-    private volatile ByteBody byteBody;
+    private final AtomicReference<ByteBody> byteBody = new AtomicReference<>();
     private AsyncRequestBodySource asyncRequestBodySource;
     private final ConcurrentLinkedQueue<Runnable> disposalResources = new ConcurrentLinkedQueue<>();
 
@@ -153,13 +154,13 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
 
     @Override
     public @NonNull ByteBody byteBody() {
-        ByteBody local = byteBody;
+        ByteBody local = byteBody.get();
         if (local == null) {
             synchronized (this) {
-                local = byteBody;
+                local = byteBody.get();
                 if (local == null) {
                     local = AvailableByteArrayBody.create(ByteArrayBufferFactory.INSTANCE, bodyBytesOrEmpty());
-                    byteBody = local;
+                    byteBody.set(local);
                 }
             }
         }
@@ -189,13 +190,13 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
     }
 
     @Override
-    public @NonNull InetSocketAddress getRemoteAddress() {
+    public InetSocketAddress getRemoteAddress() {
         String sourceIp = getSourceIp();
         if (StringUtils.isNotEmpty(sourceIp)) {
             try {
                 // the address of the client that API Gateway saw, rather than none
                 return new InetSocketAddress(InetAddress.ofLiteral(sourceIp), 0);
-            } catch (IllegalArgumentException e) {
+            } catch (IllegalArgumentException _) {
                 if (log.isDebugEnabled()) {
                     log.debug("The source IP of the event is not an IP address: {}", sourceIp);
                 }
@@ -455,7 +456,7 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
     public MutableHttpRequest<T> uri(URI uri) {
         if (!Objects.equals(this.uri.getRawQuery(), uri.getRawQuery())) {
             // the query parameters are those of the new URI
-            this.parameters = null;
+            this.parameters.set(null);
             this.uriChanged = true;
         }
         this.uri = uri;
@@ -476,15 +477,15 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
      * @return The parameters
      */
     protected MapListOfStringAndMapStringMutableHttpParameters getParametersFromBody(Map<String, String> queryStringParameters) {
-        Map<String, List<String>> parameters = null;
+        Map<String, List<String>> bodyParameters = null;
         try {
-            parameters = new QueryStringDecoder(new String(getBodyBytes(), getCharacterEncoding()), false).parameters();
+            bodyParameters = new QueryStringDecoder(new String(getBodyBytes(), getCharacterEncoding()), false).parameters();
         } catch (IOException ex) {
             if (log.isDebugEnabled()) {
                 log.debug("Error decoding form data: " + ex.getMessage(), ex);
             }
         }
-        return new MapListOfStringAndMapStringMutableHttpParameters(conversionService, parameters, queryStringParameters);
+        return new MapListOfStringAndMapStringMutableHttpParameters(conversionService, bodyParameters, queryStringParameters);
     }
 
     @Override
@@ -563,15 +564,15 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
     @NonNull
     protected MutableHttpParameters getParameters(@NonNull Supplier<Map<String, String>> queryStringParametersSupplier,
                                                   @NonNull Supplier<Map<String, List<String>>> multiQueryStringParametersSupplier) {
-        MutableHttpParameters local = parameters;
+        MutableHttpParameters local = parameters.get();
         if (local == null) {
             synchronized (this) {
-                local = parameters;
+                local = parameters.get();
                 if (local == null) {
                     local = uriChanged
                         ? buildParameters(Collections::emptyMap, () -> new io.micronaut.http.uri.QueryStringDecoder(uri).parameters())
                         : buildParameters(queryStringParametersSupplier, multiQueryStringParametersSupplier);
-                    parameters = local;
+                    parameters.set(local);
                 }
             }
         }
@@ -598,14 +599,14 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
      */
     @NonNull
     protected MutableHttpHeaders getHeaders(@NonNull Supplier<Map<String, String>> singleHeaders, @NonNull Supplier<Map<String, List<String>>> multiValueHeaders) {
-        MutableHttpHeaders local = headers;
+        MutableHttpHeaders local = headers.get();
         if (local == null) {
             synchronized (this) {
-                local = headers;
+                local = headers.get();
                 if (local == null) {
                     // built once, so that the changes of a filter are seen by the route
                     local = buildHeaders(singleHeaders, multiValueHeaders);
-                    headers = local;
+                    headers.set(local);
                 }
             }
         }

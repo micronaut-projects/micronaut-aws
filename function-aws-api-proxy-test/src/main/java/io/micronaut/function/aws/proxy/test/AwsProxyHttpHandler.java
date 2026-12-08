@@ -71,20 +71,7 @@ class AwsProxyHttpHandler implements HttpHandler {
         String payload = apiGatewayV2HTTPResponse.getBody();
         String contentLengthObject = apiGatewayV2HTTPResponse.getHeaders().get(HttpHeaders.CONTENT_LENGTH);
         int contentLength = StringUtils.isNotEmpty(contentLengthObject) ? Integer.parseInt(contentLengthObject) : 0;
-        Map<String, List<String>> multiValueHeaders = apiGatewayV2HTTPResponse.getMultiValueHeaders();
-        for (String headerName : apiGatewayV2HTTPResponse.getHeaders().keySet()) {
-            if (HttpHeaders.CONTENT_LENGTH.equalsIgnoreCase(headerName)) {
-                continue;
-            }
-            // every value of the header, e.g. one Set-Cookie header per cookie, as they are: a value may contain a
-            // comma, like the Expires attribute of a cookie
-            List<String> headerValues = multiValueHeaders == null ? null : multiValueHeaders.get(headerName);
-            if (CollectionUtils.isEmpty(headerValues)) {
-                String headerValue = apiGatewayV2HTTPResponse.getHeaders().get(headerName);
-                headerValues = StringUtils.isEmpty(headerValue) ? Collections.emptyList() : List.of(headerValue);
-            }
-            httpExchange.getResponseHeaders().put(headerName, headerValues);
-        }
+        copyHeaders(apiGatewayV2HTTPResponse, httpExchange);
         if (HttpMethod.HEAD.name().equals(httpExchange.getRequestMethod())) {
             // a response to a HEAD request has the headers of the GET response, its length too, and no body
             if (StringUtils.isNotEmpty(contentLengthObject)) {
@@ -105,6 +92,23 @@ class AwsProxyHttpHandler implements HttpHandler {
             output.flush();
         }
         httpExchange.close();
+    }
+
+    private static void copyHeaders(APIGatewayV2HTTPResponse apiGatewayV2HTTPResponse, HttpExchange httpExchange) {
+        Map<String, List<String>> multiValueHeaders = apiGatewayV2HTTPResponse.getMultiValueHeaders();
+        for (String headerName : apiGatewayV2HTTPResponse.getHeaders().keySet()) {
+            if (HttpHeaders.CONTENT_LENGTH.equalsIgnoreCase(headerName)) {
+                continue;
+            }
+            // every value of the header, e.g. one Set-Cookie header per cookie, as they are: a value may contain a
+            // comma, like the Expires attribute of a cookie
+            List<String> headerValues = multiValueHeaders == null ? null : multiValueHeaders.get(headerName);
+            if (CollectionUtils.isEmpty(headerValues)) {
+                String headerValue = apiGatewayV2HTTPResponse.getHeaders().get(headerName);
+                headerValues = StringUtils.isEmpty(headerValue) ? Collections.emptyList() : List.of(headerValue);
+            }
+            httpExchange.getResponseHeaders().put(headerName, headerValues);
+        }
     }
 
     private static String readBody(HttpExchange httpExchange, boolean isBase64Encoded) throws IOException {
