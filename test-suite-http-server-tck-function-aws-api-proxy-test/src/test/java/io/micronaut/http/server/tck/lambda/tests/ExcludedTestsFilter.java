@@ -36,9 +36,6 @@ public final class ExcludedTestsFilter implements PostDiscoveryFilter {
     private static final String BUFFERED_RESPONSE =
         "the function writes the whole response into the event it returns, nothing reaches the client before the route ends";
 
-    private static final String BODY_IN_MEMORY =
-        "the event carries the whole body in memory before the route runs, there is no buffer limit to apply";
-
     private static final Map<String, String> EXCLUDED = Map.ofEntries(
         Map.entry(TESTS + "routing.HandlerRouteBodyElementsTest#failureOfTheFirstElementReachesTheErrorRoutes",
             SERVLET_CORE_6_3),
@@ -59,13 +56,7 @@ public final class ExcludedTestsFilter implements PostDiscoveryFilter {
         Map.entry(TESTS + "routing.HandlerRouteServerSentEventsTest#clientDisconnectClosesTheEmitter",
             BUFFERED_RESPONSE),
         Map.entry(TESTS + "routing.HandlerRouteServerSentEventsTest#slowReaderPausesABlockingSender",
-            BUFFERED_RESPONSE),
-        Map.entry(TESTS + "routing.AsyncRequestBodyTest#aBodyTooLargeToDecodeIsAnsweredLikeForAController",
-            BODY_IN_MEMORY),
-        Map.entry(TESTS + "body.AsyncRequestBodyTest#aBodyTooLargeToDecodeIsAnsweredLikeABodyArgument",
-            BODY_IN_MEMORY),
-        Map.entry(TESTS + "body.AsyncRequestBodyTest#theBufferLimitAppliesOnlyToWhatIsDecodedInMemoryWhenItIsSmallerThanWhatArrivesFirst",
-            BODY_IN_MEMORY)
+            BUFFERED_RESPONSE)
     );
 
     @Override

@@ -22,7 +22,6 @@ import io.micronaut.core.convert.ConversionService;
 import io.micronaut.core.convert.value.MutableConvertibleValues;
 import io.micronaut.core.convert.value.MutableConvertibleValuesMap;
 import io.micronaut.core.execution.ExecutionFlow;
-import io.micronaut.core.io.buffer.ByteArrayBufferFactory;
 import io.micronaut.core.io.buffer.ByteBuffer;
 import io.micronaut.core.type.Argument;
 import io.micronaut.core.util.ArrayUtils;
@@ -41,13 +40,16 @@ import io.micronaut.http.HttpRequest;
 import io.micronaut.http.body.AsyncRequestBody;
 import io.micronaut.http.body.AsyncRequestBodySource;
 import io.micronaut.http.body.ByteBody;
+import io.micronaut.http.body.ByteBodyFactory;
 import io.micronaut.http.body.CloseableByteBody;
 import io.micronaut.http.body.DirectByteBodyAccess;
-import io.micronaut.http.body.stream.AvailableByteArrayBody;
+import io.micronaut.http.body.InternalByteBody;
+import io.micronaut.http.body.stream.BodySizeLimits;
 import io.micronaut.http.form.FormCapableHttpRequest;
 import io.micronaut.http.multipart.RawFormField;
 import io.micronaut.http.cookie.Cookie;
 import io.micronaut.http.cookie.Cookies;
+import io.micronaut.http.uri.QueryStringDecoder;
 import io.micronaut.http.uri.UriBuilder;
 import io.micronaut.servlet.http.ByteArrayByteBuffer;
 import io.micronaut.servlet.http.MutableServletHttpRequest;
@@ -60,13 +62,14 @@ import io.micronaut.web.router.RouteAttributes;
 import org.reactivestreams.Publisher;
 import org.slf4j.Logger;
 import reactor.core.publisher.Flux;
-import reactor.core.publisher.Mono;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.UncheckedIOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -74,6 +77,7 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -82,6 +86,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -114,7 +119,7 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
      */
     private boolean bodySet;
     private final AtomicReference<MutableHttpHeaders> headers = new AtomicReference<>();
-    private final AtomicReference<MutableHttpParameters> parameters = new AtomicReference<>();
+    private final AtomicReference<CachedParameters> parameters = new AtomicReference<>();
     /**
      * Whether a filter changed the URI: the query parameters are then those of the new URI.
      */
@@ -124,6 +129,7 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
      */
     private final AtomicReference<ByteBody> byteBody = new AtomicReference<>();
     private AsyncRequestBodySource asyncRequestBodySource;
+    private BodySizeLimits bodySizeLimits = BodySizeLimits.UNLIMITED;
     private final ConcurrentLinkedQueue<Runnable> disposalResources = new ConcurrentLinkedQueue<>();
 
     private ByteArrayByteBuffer<T> servletByteBuffer;
@@ -159,7 +165,10 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
             synchronized (this) {
                 local = byteBody.get();
                 if (local == null) {
-                    local = AvailableByteArrayBody.create(ByteArrayBufferFactory.INSTANCE, bodyBytesOrEmpty());
+                    // the bytes of the event are all there, but like on the Netty server, a body larger than the
+                    // buffer limit can only be streamed, a read of the whole body in memory fails
+                    ByteBodyFactory factory = byteBodyFactory();
+                    local = factory.createChecked(bodySizeLimits, factory.readBufferFactory().adapt(bodyBytesOrEmpty()));
                     byteBody.set(local);
                 }
             }
@@ -179,6 +188,17 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
     public @Nullable ByteBody byteBodyDirect() {
         // once a filter set the body, the bytes of the event are not its body
         return bodySet ? null : byteBody();
+    }
+
+    /**
+     * Sets the limits of the server for the body of this request, see {@code ServletHttpHandler#bodySizeLimits()}: a
+     * body larger than the buffer limit cannot be read in memory as a whole, e.g. to bind a body argument.
+     *
+     * @param bodySizeLimits The limits
+     * @since 5.2.0
+     */
+    public void setBodySizeLimits(BodySizeLimits bodySizeLimits) {
+        this.bodySizeLimits = Objects.requireNonNull(bodySizeLimits, "Body size limits cannot be null");
     }
 
     /**
@@ -257,14 +277,17 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
             }
             throw new IllegalStateException("Not a form Content-Type. Please check hasFormBody() before calling this method.");
         }
-        return Mono.fromCompletionStage(byteBody::buffer)
-            .flatMapMany(buffered -> {
-                byte[] bytes;
-                try (buffered) {
-                    bytes = buffered.toByteArray();
+        // the bytes of the event are all there and are read without holding them rather than buffered: like on the
+        // Netty server, the buffer limit applies to each field the form binders keep, not to the whole form
+        return Flux.from(InternalByteBody.toUnbufferedReadBufferPublisher(byteBody))
+            .collect(ByteArrayOutputStream::new, (stream, buffer) -> {
+                try (buffer) {
+                    buffer.transferTo(stream);
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
                 }
-                return Flux.fromIterable(ApiGatewayFormDecoder.decode(contentType, bytes, getCharacterEncoding(), encoded));
             })
+            .flatMapMany(stream -> Flux.fromIterable(ApiGatewayFormDecoder.decode(contentType, stream.toByteArray(), getCharacterEncoding(), encoded)))
             .doOnDiscard(RawFormField.class, RawFormField::close);
     }
 
@@ -443,8 +466,8 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
 
     @Override
     public MutableHttpRequest<T> mutate() {
-        // already mutable, and the changes of a filter stay in this request
-        return this;
+        // a new request: what changes in it does not change this request, see HttpRequest#mutate()
+        return new MutableView(null);
     }
 
     @Override
@@ -564,27 +587,36 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
     @NonNull
     protected MutableHttpParameters getParameters(@NonNull Supplier<Map<String, String>> queryStringParametersSupplier,
                                                   @NonNull Supplier<Map<String, List<String>>> multiQueryStringParametersSupplier) {
-        MutableHttpParameters local = parameters.get();
-        if (local == null) {
+        return cachedParameters(parameters, withForm -> uriChanged
+            ? buildParameters(Collections::emptyMap, () -> new QueryStringDecoder(uri).parameters(), withForm)
+            : buildParameters(queryStringParametersSupplier, multiQueryStringParametersSupplier, withForm));
+    }
+
+    /**
+     * The parameters in the cache, built again if the fields of a form body are no longer parameters, or now are,
+     * because a filter changed the Content-Type.
+     */
+    private MutableHttpParameters cachedParameters(AtomicReference<CachedParameters> cache, Function<Boolean, MutableHttpParameters> builder) {
+        boolean withForm = getContentType().map(this::isFormSubmission).orElse(false);
+        CachedParameters local = cache.get();
+        if (local == null || local.withForm() != withForm) {
             synchronized (this) {
-                local = parameters.get();
-                if (local == null) {
-                    local = uriChanged
-                        ? buildParameters(Collections::emptyMap, () -> new io.micronaut.http.uri.QueryStringDecoder(uri).parameters())
-                        : buildParameters(queryStringParametersSupplier, multiQueryStringParametersSupplier);
-                    parameters.set(local);
+                local = cache.get();
+                if (local == null || local.withForm() != withForm) {
+                    local = new CachedParameters(builder.apply(withForm), withForm);
+                    cache.set(local);
                 }
             }
         }
-        return local;
+        return local.parameters();
     }
 
     private MutableHttpParameters buildParameters(Supplier<Map<String, String>> queryStringParametersSupplier,
-                                                  Supplier<Map<String, List<String>>> multiQueryStringParametersSupplier) {
+                                                  Supplier<Map<String, List<String>>> multiQueryStringParametersSupplier,
+                                                  boolean withForm) {
         Map<String, List<String>> multi = multiQueryStringParametersSupplier.get();
         Map<String, String> single = queryStringParametersSupplier.get();
-        MediaType mediaType = getContentType().orElse(MediaType.APPLICATION_JSON_TYPE);
-        if (isFormSubmission(mediaType)) {
+        if (withForm) {
             return getParametersFromBody(MapCollapseUtils.collapse(MapCollapseUtils.collapse(multi, single)));
         } else {
             return new MapListOfStringAndMapStringMutableHttpParameters(conversionService, multi, single);
@@ -620,6 +652,228 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
             return new MultiValueMutableHttpHeaders(values, conversionService);
         }
         return new CaseInsensitiveMutableHttpHeaders(values, conversionService);
+    }
+
+    /**
+     * The parameters of a request and whether they include the fields of its form body.
+     *
+     * @param parameters The parameters
+     * @param withForm   Whether they include the fields of the form body
+     */
+    private record CachedParameters(MutableHttpParameters parameters, boolean withForm) {
+    }
+
+    /**
+     * The mutable view of this request, see {@link #mutate()}: like the mutable view of a Netty request, it shares the
+     * headers and the attributes of the request, and has its own URI, parameters and body object. The bytes of the
+     * body are those of the request until the body of the view is set, even to {@code null}.
+     */
+    final class MutableView implements MutableHttpRequest<T>, ServerHttpRequest<T>, FormCapableHttpRequest<T>,
+        DirectByteBodyAccess, AsyncRequestBodySource {
+
+        private @Nullable URI viewUri;
+        private @Nullable Object viewBody;
+        private boolean viewBodySet;
+        private final AtomicReference<CachedParameters> viewParameters = new AtomicReference<>();
+
+        /**
+         * @param view The view whose changes this view keeps, {@code null} for a view of the request
+         */
+        private MutableView(@Nullable MutableView view) {
+            if (view != null) {
+                this.viewUri = view.viewUri;
+                this.viewBody = view.viewBody;
+                this.viewBodySet = view.viewBodySet;
+            }
+        }
+
+        /**
+         * @return The request this is the mutable view of
+         */
+        ApiGatewayServletRequest<T, REQ, RES> request() {
+            return ApiGatewayServletRequest.this;
+        }
+
+        @Override
+        public MutableHttpRequest<T> cookie(Cookie cookie) {
+            return this;
+        }
+
+        @Override
+        public MutableHttpRequest<T> uri(URI uri) {
+            if (!Objects.equals(getUri().getRawQuery(), uri.getRawQuery())) {
+                // the query parameters are those of the new URI
+                viewParameters.set(null);
+            }
+            this.viewUri = uri;
+            return this;
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public <B> MutableHttpRequest<B> body(@Nullable B body) {
+            this.viewBody = body;
+            this.viewBodySet = true;
+            return (MutableHttpRequest<B>) this;
+        }
+
+        @Override
+        public MutableHttpHeaders getHeaders() {
+            return ApiGatewayServletRequest.this.getHeaders();
+        }
+
+        @Override
+        public MutableConvertibleValues<Object> getAttributes() {
+            return ApiGatewayServletRequest.this.getAttributes();
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public Optional<T> getBody() {
+            if (viewBodySet) {
+                // the body set in the view, none if it was cleared
+                return Optional.ofNullable((T) viewBody);
+            }
+            return ApiGatewayServletRequest.this.getBody();
+        }
+
+        @Override
+        public <B> Optional<B> getBody(Argument<B> arg) {
+            return getBody().map(t -> conversionService.convertRequired(t, arg));
+        }
+
+        @Override
+        public Cookies getCookies() {
+            return ApiGatewayServletRequest.this.getCookies();
+        }
+
+        @Override
+        public MutableHttpParameters getParameters() {
+            URI changed = viewUri;
+            return cachedParameters(viewParameters, withForm -> changed == null
+                // a copy of the parameters of the request, so that a change of them stays in the view
+                ? copyOf(ApiGatewayServletRequest.this.getParameters())
+                : buildParameters(Collections::emptyMap, () -> new QueryStringDecoder(changed).parameters(), withForm));
+        }
+
+        private MutableHttpParameters copyOf(io.micronaut.http.HttpParameters parameters) {
+            Map<String, List<String>> values = new LinkedHashMap<>();
+            for (String name : parameters.names()) {
+                values.put(name, List.copyOf(parameters.getAll(name)));
+            }
+            return new MapListOfStringAndMapStringMutableHttpParameters(conversionService, values, Collections.emptyMap());
+        }
+
+        @Override
+        public void setConversionService(ConversionService conversionService) {
+            CachedParameters local = viewParameters.get();
+            if (local != null) {
+                local.parameters().setConversionService(conversionService);
+            }
+        }
+
+        @Override
+        public HttpMethod getMethod() {
+            return ApiGatewayServletRequest.this.getMethod();
+        }
+
+        @Override
+        public String getMethodName() {
+            return ApiGatewayServletRequest.this.getMethodName();
+        }
+
+        @Override
+        public URI getUri() {
+            URI changed = viewUri;
+            return changed == null ? ApiGatewayServletRequest.this.getUri() : changed;
+        }
+
+        @Override
+        public MutableHttpRequest<T> mutate() {
+            return new MutableView(this);
+        }
+
+        // the connection is the connection of the request, whatever the URI of the view
+
+        @Override
+        public InetSocketAddress getRemoteAddress() {
+            return ApiGatewayServletRequest.this.getRemoteAddress();
+        }
+
+        @Override
+        public InetSocketAddress getServerAddress() {
+            return ApiGatewayServletRequest.this.getServerAddress();
+        }
+
+        @Override
+        public @Nullable String getServerName() {
+            return ApiGatewayServletRequest.this.getServerName();
+        }
+
+        @Override
+        public boolean isSecure() {
+            return ApiGatewayServletRequest.this.isSecure();
+        }
+
+        @Override
+        public io.micronaut.http.HttpVersion getHttpVersion() {
+            return ApiGatewayServletRequest.this.getHttpVersion();
+        }
+
+        @Override
+        public ByteBody byteBody() {
+            // the bytes of the request, which the route reads unless the body of the view was set
+            return ApiGatewayServletRequest.this.byteBody();
+        }
+
+        @Override
+        public @Nullable ByteBody byteBodyDirect() {
+            return viewBodySet ? null : ApiGatewayServletRequest.this.byteBodyDirect();
+        }
+
+        @Override
+        public ByteBodyFactory byteBodyFactory() {
+            return ApiGatewayServletRequest.this.byteBodyFactory();
+        }
+
+        @Override
+        public boolean hasFormBody() {
+            return !viewBodySet && ApiGatewayServletRequest.this.hasFormBody();
+        }
+
+        @Override
+        public Publisher<RawFormField> getRawFormFields() {
+            checkBodyNotSet();
+            return ApiGatewayServletRequest.this.getRawFormFields();
+        }
+
+        @Override
+        public Publisher<RawFormField> getRawFormFields(ByteBody byteBody) {
+            checkBodyNotSet();
+            return ApiGatewayServletRequest.this.getRawFormFields(byteBody);
+        }
+
+        @Override
+        public Publisher<RawFormField> getEncodedFormFields(ByteBody byteBody) {
+            checkBodyNotSet();
+            return ApiGatewayServletRequest.this.getEncodedFormFields(byteBody);
+        }
+
+        private void checkBodyNotSet() {
+            if (viewBodySet) {
+                throw new IllegalStateException("The body of the request was set: it has no form fields to read");
+            }
+        }
+
+        @Override
+        public void addDisposalResource(Runnable dispose) {
+            ApiGatewayServletRequest.this.addDisposalResource(dispose);
+        }
+
+        @Override
+        public @Nullable AsyncRequestBody asyncRequestBody(HttpRequest<?> request) {
+            return ApiGatewayServletRequest.this.asyncRequestBody(request);
+        }
     }
 
     public static final class EmptyBodyException extends IOException {

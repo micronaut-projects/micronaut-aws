@@ -22,6 +22,7 @@ import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.convert.ConversionService;
 import io.micronaut.core.util.SupplierUtil;
 import io.micronaut.http.body.AsyncRequestBodySource;
+import io.micronaut.http.body.stream.BodySizeLimits;
 import io.micronaut.http.server.binding.AsyncRequestBodyFactory;
 import io.micronaut.function.BinaryTypeConfiguration;
 import io.micronaut.servlet.http.BodyBuilder;
@@ -42,6 +43,7 @@ import java.util.function.Supplier;
 public class APIGatewayV2HTTPEventHandler extends ServletHttpHandler<APIGatewayV2HTTPEvent, APIGatewayV2HTTPResponse> {
 
     private final Supplier<AsyncRequestBodySource> asyncRequestBodySource;
+    private final Supplier<BodySizeLimits> bodySizeLimits = SupplierUtil.memoized(this::bodySizeLimits);
 
     public APIGatewayV2HTTPEventHandler(ApplicationContext applicationContext) {
         super(applicationContext, applicationContext.getBean(ConversionService.class));
@@ -63,6 +65,7 @@ public class APIGatewayV2HTTPEventHandler extends ServletHttpHandler<APIGatewayV
             applicationContext.getBean(BodyBuilder.class)
         );
         exchange.setAsyncRequestBodySource(asyncRequestBodySource.get());
+        exchange.setBodySizeLimits(bodySizeLimits.get());
         return exchange;
     }
 }

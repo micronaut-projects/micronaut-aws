@@ -57,8 +57,9 @@ final class ApiGatewayBodyAnnotationBinder<T> extends ServerBodyAnnotationBinder
     @Override
     public @Nullable ServerHttpRequest<?> bodyOf(HttpRequest<?> source) {
         ServerHttpRequest<?> server = ServerRequestBody.of(source);
-        if (server instanceof ApiGatewayServletRequest<?, ?, ?>) {
-            // the bytes of the event, which are not the body once a filter set it, see DirectByteBodyAccess
+        if (server instanceof ApiGatewayServletRequest<?, ?, ?> || server instanceof ApiGatewayServletRequest<?, ?, ?>.MutableView) {
+            // the bytes of the event, which are not the body once a filter set it, see DirectByteBodyAccess.
+            // The request and its mutable view decode a body lazily for getBody(), which is not a body a filter set
             return server;
         }
         return super.bodyOf(source);

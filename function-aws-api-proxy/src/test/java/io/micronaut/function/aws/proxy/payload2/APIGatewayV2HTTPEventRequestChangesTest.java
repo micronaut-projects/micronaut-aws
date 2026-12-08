@@ -1,0 +1,126 @@
+package io.micronaut.function.aws.proxy.payload2;
+
+import com.amazonaws.services.lambda.runtime.events.APIGatewayV2HTTPEvent;
+import com.amazonaws.services.lambda.runtime.events.APIGatewayV2HTTPResponse;
+import io.micronaut.context.ApplicationContext;
+import io.micronaut.context.annotation.Requires;
+import io.micronaut.core.async.publisher.Publishers;
+import io.micronaut.core.util.StringUtils;
+import io.micronaut.function.aws.proxy.utils.MockContext;
+import io.micronaut.http.HttpHeaders;
+import io.micronaut.http.HttpRequest;
+import io.micronaut.http.MediaType;
+import io.micronaut.http.MutableHttpRequest;
+import io.micronaut.http.MutableHttpResponse;
+import io.micronaut.http.annotation.Controller;
+import io.micronaut.http.annotation.Filter;
+import io.micronaut.http.annotation.Post;
+import io.micronaut.http.filter.HttpServerFilter;
+import io.micronaut.http.filter.ServerFilterChain;
+import org.junit.jupiter.api.Test;
+import org.reactivestreams.Publisher;
+
+import java.net.URI;
+import java.util.Map;
+import java.util.TreeSet;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+/**
+ * Filters that change the mutable view of a request, or the request itself.
+ */
+class APIGatewayV2HTTPEventRequestChangesTest {
+
+    private static final String SPEC_NAME = "APIGatewayV2HTTPEventRequestChangesTest";
+    private static final String VIEW = "X-View";
+    private static final String FILTER_PARAMETERS = "X-Filter-Parameters";
+
+    @Test
+    void aChangeOfTheMutableViewDoesNotChangeTheRequestAFilterContinuesWith() {
+        APIGatewayV2HTTPResponse response = handle(event("/changes/original", "q=original", MediaType.TEXT_PLAIN, "original body"));
+        assertEquals(200, response.getStatusCode());
+        // the route sees the request, not the view the filter changed
+        assertEquals("/changes/original|original|original body", response.getBody());
+        // and the view had the changes
+        assertEquals("/changes/elsewhere|changed,added|changed body", response.getHeaders().get(VIEW));
+    }
+
+    @Test
+    void theFormFieldsAreNoLongerParametersOnceAFilterChangesTheContentTypeOfTheForm() {
+        APIGatewayV2HTTPResponse response = handle(event("/changes/parameters", "q=query", MediaType.APPLICATION_FORM_URLENCODED, "a=1&b=2"));
+        assertEquals(200, response.getStatusCode());
+        // the filter read the parameters of the form request
+        assertEquals("[a, b, q]", response.getHeaders().get(FILTER_PARAMETERS));
+        // the route of the text request has only the query parameters
+        assertEquals("[q]", response.getBody());
+    }
+
+    private static APIGatewayV2HTTPEvent event(String path, String query, String contentType, String body) {
+        APIGatewayV2HTTPEvent event = new APIGatewayV2HTTPEvent();
+        event.setVersion("2.0");
+        event.setRouteKey("$default");
+        event.setRawPath(path);
+        event.setRawQueryString(query);
+        int equals = query.indexOf('=');
+        event.setQueryStringParameters(Map.of(query.substring(0, equals), query.substring(equals + 1)));
+        event.setHeaders(Map.of(HttpHeaders.CONTENT_TYPE, contentType));
+        event.setBody(body);
+        APIGatewayV2HTTPEvent.RequestContext.Http http = new APIGatewayV2HTTPEvent.RequestContext.Http();
+        http.setMethod("POST");
+        http.setPath(path);
+        http.setProtocol("HTTP/1.1");
+        http.setSourceIp("192.0.2.1");
+        APIGatewayV2HTTPEvent.RequestContext context = new APIGatewayV2HTTPEvent.RequestContext();
+        context.setHttp(http);
+        event.setRequestContext(context);
+        return event;
+    }
+
+    private static APIGatewayV2HTTPResponse handle(APIGatewayV2HTTPEvent event) {
+        Map<String, Object> config = Map.of("micronaut.security.enabled", StringUtils.FALSE, "spec.name", SPEC_NAME);
+        try (APIGatewayV2HTTPEventFunction handler = new APIGatewayV2HTTPEventFunction(ApplicationContext.builder().properties(config).build())) {
+            return handler.handleRequest(event, new MockContext());
+        }
+    }
+
+    @Requires(property = "spec.name", value = SPEC_NAME)
+    @Filter("/changes/original")
+    static class MutateFilter implements HttpServerFilter {
+        @Override
+        public Publisher<MutableHttpResponse<?>> doFilter(HttpRequest<?> request, ServerFilterChain chain) {
+            MutableHttpRequest<?> view = request.mutate();
+            view.uri(URI.create("/changes/elsewhere?q=changed"));
+            view.getParameters().add("q", "added");
+            view.body("changed body");
+            String changes = view.getPath() + "|" + String.join(",", view.getParameters().getAll("q")) + "|" + view.getBody(String.class).orElse(null);
+            // continues with the request, not with the view
+            return Publishers.map(chain.proceed(request), response -> response.header(VIEW, changes));
+        }
+    }
+
+    @Requires(property = "spec.name", value = SPEC_NAME)
+    @Filter("/changes/parameters")
+    static class ContentTypeFilter implements HttpServerFilter {
+        @Override
+        public Publisher<MutableHttpResponse<?>> doFilter(HttpRequest<?> request, ServerFilterChain chain) {
+            String names = new TreeSet<>(request.getParameters().names()).toString();
+            ((MutableHttpRequest<?>) request).getHeaders().set(HttpHeaders.CONTENT_TYPE, MediaType.TEXT_PLAIN);
+            return Publishers.map(chain.proceed(request), response -> response.header(FILTER_PARAMETERS, names));
+        }
+    }
+
+    @Requires(property = "spec.name", value = SPEC_NAME)
+    @Controller("/changes")
+    static class ChangesController {
+
+        @Post(value = "/original", consumes = MediaType.ALL)
+        String original(HttpRequest<String> request) {
+            return request.getPath() + "|" + request.getParameters().get("q") + "|" + request.getBody(String.class).orElse(null);
+        }
+
+        @Post(value = "/parameters", consumes = MediaType.ALL)
+        String parameters(HttpRequest<?> request) {
+            return new TreeSet<>(request.getParameters().names()).toString();
+        }
+    }
+}

@@ -68,8 +68,10 @@ final class ApiGatewayFormDecoder {
             int equals = pair.indexOf('=');
             String name = decodeComponent(equals == -1 ? pair : pair.substring(0, equals), charset);
             String value = equals == -1 ? "" : pair.substring(equals + 1);
+            // validated like the decoded value either way, as on the Netty server: a malformed escape is refused
+            String decoded = decodeComponent(value, charset);
             if (!encoded) {
-                value = decodeComponent(value, charset);
+                value = decoded;
             }
             fields.add(field(new FormFieldMetadata(name, null, null), value.getBytes(charset)));
         }
