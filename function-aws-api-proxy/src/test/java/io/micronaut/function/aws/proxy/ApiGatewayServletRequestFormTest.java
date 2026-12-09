@@ -89,6 +89,17 @@ class ApiGatewayServletRequestFormTest {
     }
 
     @Test
+    void theParametersOfAnotherFormContentTypeHaveTheFieldsWithAHashInTheirValue() {
+        // the content type of a form that a subclass adds, see ApiGatewayServletRequest#isFormSubmission
+        APIGatewayV2HTTPEventServletRequest<Object> request = request(MediaType.TEXT_PLAIN, "color=#blue&size=large");
+
+        MapListOfStringAndMapStringMutableHttpParameters parameters = request.getParametersFromBody(Map.of());
+
+        assertEquals("#blue", parameters.get("color"));
+        assertEquals("large", parameters.get("size"));
+    }
+
+    @Test
     void aFormOfManySmallFieldsCanBeLargerThanTheBufferLimit() {
         int limit = 1024;
         StringBuilder form = new StringBuilder();

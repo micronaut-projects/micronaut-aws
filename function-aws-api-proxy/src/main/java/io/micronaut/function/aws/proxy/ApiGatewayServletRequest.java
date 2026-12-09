@@ -55,7 +55,6 @@ import io.micronaut.http.server.HttpServerConfiguration;
 import io.micronaut.http.multipart.RawFormField;
 import io.micronaut.http.cookie.Cookie;
 import io.micronaut.http.cookie.Cookies;
-import io.micronaut.http.uri.QueryStringDecoder;
 import io.micronaut.http.uri.UriBuilder;
 import io.micronaut.servlet.http.ByteArrayByteBuffer;
 import io.micronaut.servlet.http.MutableServletHttpRequest;
@@ -697,7 +696,7 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
     protected MutableHttpParameters getParameters(@NonNull Supplier<Map<String, String>> queryStringParametersSupplier,
                                                   @NonNull Supplier<Map<String, List<String>>> multiQueryStringParametersSupplier) {
         return cachedParameters(parameters, Collections.emptyMap(), withForm -> uriChanged
-            ? buildParameters(Collections::emptyMap, () -> new QueryStringDecoder(uri).parameters(), withForm)
+            ? buildParameters(Collections::emptyMap, () -> new io.micronaut.http.uri.QueryStringDecoder(uri).parameters(), withForm)
             : buildParameters(queryStringParametersSupplier, multiQueryStringParametersSupplier, withForm));
     }
 
@@ -958,7 +957,7 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
             return cachedParameters(viewParameters, inheritedParameters, withForm -> changed == null
                 // a copy of the parameters of the request, so that a change of them stays in the view
                 ? copyOf(ApiGatewayServletRequest.this.getParameters())
-                : buildParameters(Collections::emptyMap, () -> new QueryStringDecoder(changed).parameters(), withForm));
+                : buildParameters(Collections::emptyMap, () -> new io.micronaut.http.uri.QueryStringDecoder(changed).parameters(), withForm));
         }
 
         private MutableHttpParameters copyOf(io.micronaut.http.HttpParameters parameters) {
