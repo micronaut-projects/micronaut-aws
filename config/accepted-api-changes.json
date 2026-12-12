@@ -1719,5 +1719,140 @@
     "type": "io.micronaut.aws.secretsmanager.imports.SecretsManagerPropertySourceImporter",
     "member": "Class io.micronaut.aws.secretsmanager.imports.SecretsManagerPropertySourceImporter",
     "reason": "New internal Secrets Manager config import support"
+  },
+  {
+    "type": "io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition",
+    "member": "Constructor io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition()",
+    "reason": "The package-private ApiGatewayBinderRegistry bean was removed in favour of core's DefaultServerRequestBinderRegistry"
+  },
+  {
+    "type": "io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition",
+    "member": "Constructor io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition(java.lang.Class,io.micronaut.context.AbstractInitializableBeanDefinition$MethodOrFieldReference)",
+    "reason": "The package-private ApiGatewayBinderRegistry bean was removed in favour of core's DefaultServerRequestBinderRegistry"
+  },
+  {
+    "type": "io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition",
+    "member": "Field $ANNOTATION_METADATA",
+    "reason": "The package-private ApiGatewayBinderRegistry bean was removed in favour of core's DefaultServerRequestBinderRegistry"
+  },
+  {
+    "type": "io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition",
+    "member": "Implemented interface io.micronaut.context.BeanContextConfigurable",
+    "reason": "The package-private ApiGatewayBinderRegistry bean was removed in favour of core's DefaultServerRequestBinderRegistry"
+  },
+  {
+    "type": "io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition",
+    "member": "Implemented interface io.micronaut.context.EnvironmentConfigurable",
+    "reason": "The package-private ApiGatewayBinderRegistry bean was removed in favour of core's DefaultServerRequestBinderRegistry"
+  },
+  {
+    "type": "io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition",
+    "member": "Implemented interface io.micronaut.core.annotation.AnnotationMetadata",
+    "reason": "The package-private ApiGatewayBinderRegistry bean was removed in favour of core's DefaultServerRequestBinderRegistry"
+  },
+  {
+    "type": "io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition",
+    "member": "Implemented interface io.micronaut.core.annotation.AnnotationMetadataDelegate",
+    "reason": "The package-private ApiGatewayBinderRegistry bean was removed in favour of core's DefaultServerRequestBinderRegistry"
+  },
+  {
+    "type": "io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition",
+    "member": "Implemented interface io.micronaut.core.annotation.AnnotationMetadataProvider",
+    "reason": "The package-private ApiGatewayBinderRegistry bean was removed in favour of core's DefaultServerRequestBinderRegistry"
+  },
+  {
+    "type": "io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition",
+    "member": "Implemented interface io.micronaut.core.annotation.AnnotationSource",
+    "reason": "The package-private ApiGatewayBinderRegistry bean was removed in favour of core's DefaultServerRequestBinderRegistry"
+  },
+  {
+    "type": "io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition",
+    "member": "Implemented interface io.micronaut.core.beans.BeanInfo",
+    "reason": "The package-private ApiGatewayBinderRegistry bean was removed in favour of core's DefaultServerRequestBinderRegistry"
+  },
+  {
+    "type": "io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition",
+    "member": "Implemented interface io.micronaut.core.naming.Named",
+    "reason": "The package-private ApiGatewayBinderRegistry bean was removed in favour of core's DefaultServerRequestBinderRegistry"
+  },
+  {
+    "type": "io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition",
+    "member": "Implemented interface io.micronaut.core.order.Ordered",
+    "reason": "The package-private ApiGatewayBinderRegistry bean was removed in favour of core's DefaultServerRequestBinderRegistry"
+  },
+  {
+    "type": "io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition",
+    "member": "Implemented interface io.micronaut.core.type.ArgumentCoercible",
+    "reason": "The package-private ApiGatewayBinderRegistry bean was removed in favour of core's DefaultServerRequestBinderRegistry"
+  },
+  {
+    "type": "io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition",
+    "member": "Implemented interface io.micronaut.inject.BeanContextConditional",
+    "reason": "The package-private ApiGatewayBinderRegistry bean was removed in favour of core's DefaultServerRequestBinderRegistry"
+  },
+  {
+    "type": "io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition",
+    "member": "Implemented interface io.micronaut.inject.BeanDefinition",
+    "reason": "The package-private ApiGatewayBinderRegistry bean was removed in favour of core's DefaultServerRequestBinderRegistry"
+  },
+  {
+    "type": "io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition",
+    "member": "Implemented interface io.micronaut.inject.BeanDefinitionReference",
+    "reason": "The package-private ApiGatewayBinderRegistry bean was removed in favour of core's DefaultServerRequestBinderRegistry"
+  },
+  {
+    "type": "io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition",
+    "member": "Implemented interface io.micronaut.inject.BeanType",
+    "reason": "The package-private ApiGatewayBinderRegistry bean was removed in favour of core's DefaultServerRequestBinderRegistry"
+  },
+  {
+    "type": "io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition",
+    "member": "Implemented interface io.micronaut.inject.InjectableBeanDefinition",
+    "reason": "The package-private ApiGatewayBinderRegistry bean was removed in favour of core's DefaultServerRequestBinderRegistry"
+  },
+  {
+    "type": "io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition",
+    "member": "Implemented interface io.micronaut.inject.InstantiatableBeanDefinition",
+    "reason": "The package-private ApiGatewayBinderRegistry bean was removed in favour of core's DefaultServerRequestBinderRegistry"
+  },
+  {
+    "type": "io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition",
+    "member": "Implemented interface io.micronaut.inject.QualifiedBeanType",
+    "reason": "The package-private ApiGatewayBinderRegistry bean was removed in favour of core's DefaultServerRequestBinderRegistry"
+  },
+  {
+    "type": "io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition",
+    "member": "Method io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition.getExposedTypes()",
+    "reason": "The package-private ApiGatewayBinderRegistry bean was removed in favour of core's DefaultServerRequestBinderRegistry"
+  },
+  {
+    "type": "io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition",
+    "member": "Method io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition.getReplacesDefinition()",
+    "reason": "The package-private ApiGatewayBinderRegistry bean was removed in favour of core's DefaultServerRequestBinderRegistry"
+  },
+  {
+    "type": "io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition",
+    "member": "Method io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition.instantiate(io.micronaut.context.BeanResolutionContext,io.micronaut.context.BeanContext)",
+    "reason": "The package-private ApiGatewayBinderRegistry bean was removed in favour of core's DefaultServerRequestBinderRegistry"
+  },
+  {
+    "type": "io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition",
+    "member": "Method io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition.isEnabled(io.micronaut.context.BeanContext)",
+    "reason": "The package-private ApiGatewayBinderRegistry bean was removed in favour of core's DefaultServerRequestBinderRegistry"
+  },
+  {
+    "type": "io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition",
+    "member": "Method io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition.isEnabled(io.micronaut.context.BeanContext,io.micronaut.context.BeanResolutionContext)",
+    "reason": "The package-private ApiGatewayBinderRegistry bean was removed in favour of core's DefaultServerRequestBinderRegistry"
+  },
+  {
+    "type": "io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition",
+    "member": "Method io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition.isParallel()",
+    "reason": "The package-private ApiGatewayBinderRegistry bean was removed in favour of core's DefaultServerRequestBinderRegistry"
+  },
+  {
+    "type": "io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition",
+    "member": "Method io.micronaut.function.aws.proxy.$ApiGatewayBinderRegistry$Definition.load()",
+    "reason": "The package-private ApiGatewayBinderRegistry bean was removed in favour of core's DefaultServerRequestBinderRegistry"
   }
 ]

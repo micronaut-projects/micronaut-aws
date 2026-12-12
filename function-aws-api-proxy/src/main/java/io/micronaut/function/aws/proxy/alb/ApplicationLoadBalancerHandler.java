@@ -19,10 +19,19 @@ import com.amazonaws.services.lambda.runtime.events.ApplicationLoadBalancerReque
 import com.amazonaws.services.lambda.runtime.events.ApplicationLoadBalancerResponseEvent;
 import io.micronaut.context.ApplicationContext;
 import io.micronaut.core.convert.ConversionService;
+import io.micronaut.core.util.SupplierUtil;
+import io.micronaut.http.body.AsyncRequestBodySource;
+import io.micronaut.function.aws.proxy.ApiGatewayServletRequest;
+import io.micronaut.http.body.stream.BodySizeLimits;
+import io.micronaut.http.form.MultipartReader;
+import io.micronaut.http.server.HttpServerConfiguration;
+import io.micronaut.http.server.binding.AsyncRequestBodyFactory;
 import io.micronaut.function.BinaryTypeConfiguration;
 import io.micronaut.servlet.http.BodyBuilder;
 import io.micronaut.servlet.http.ServletExchange;
 import io.micronaut.servlet.http.ServletHttpHandler;
+
+import java.util.function.Supplier;
 
 /**
  * Implementation of {@link ServletHttpHandler} for AWS Gateway Proxy Events.
@@ -31,8 +40,15 @@ import io.micronaut.servlet.http.ServletHttpHandler;
  * @since 4.0.0
  */
 public class ApplicationLoadBalancerHandler extends ServletHttpHandler<ApplicationLoadBalancerRequestEvent, ApplicationLoadBalancerResponseEvent> {
+
+    private final Supplier<AsyncRequestBodySource> asyncRequestBodySource;
+    private final Supplier<BodySizeLimits> bodySizeLimits = SupplierUtil.memoized(this::bodySizeLimits);
+    private final Supplier<MultipartReader.Limits> multipartLimits = SupplierUtil.memoized(() ->
+        ApiGatewayServletRequest.multipartLimits(getApplicationContext().findBean(HttpServerConfiguration.class).orElse(null)));
+
     public ApplicationLoadBalancerHandler(ApplicationContext applicationContext) {
         super(applicationContext, applicationContext.getBean(ConversionService.class));
+        this.asyncRequestBodySource = SupplierUtil.memoized(() -> applicationContext.findBean(AsyncRequestBodyFactory.class).orElse(null));
     }
 
     @Override
@@ -40,7 +56,7 @@ public class ApplicationLoadBalancerHandler extends ServletHttpHandler<Applicati
         ApplicationLoadBalancerRequestEvent request,
         ApplicationLoadBalancerResponseEvent response
     ) {
-        return new ApplicationLoadBalancerServletRequest<>(
+        ApplicationLoadBalancerServletRequest<Object> exchange = new ApplicationLoadBalancerServletRequest<>(
             request,
             new ApplicationLoadBalancerServletResponse<>(
                 getApplicationContext().getConversionService(),
@@ -49,5 +65,9 @@ public class ApplicationLoadBalancerHandler extends ServletHttpHandler<Applicati
             applicationContext.getConversionService(),
             applicationContext.getBean(BodyBuilder.class)
         );
+        exchange.setAsyncRequestBodySource(asyncRequestBodySource.get());
+        exchange.setBodySizeLimits(bodySizeLimits.get());
+        exchange.setMultipartLimits(multipartLimits.get());
+        return exchange;
     }
 }
