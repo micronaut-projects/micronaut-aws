@@ -17,6 +17,7 @@ package io.micronaut.function.aws.proxy.payload2;
 
 import com.amazonaws.services.lambda.runtime.events.APIGatewayV2HTTPResponse;
 import io.micronaut.core.annotation.Internal;
+import io.micronaut.function.aws.proxy.ApiGatewayServletRequest;
 import io.micronaut.core.convert.ArgumentConversionContext;
 import io.micronaut.core.type.Argument;
 import io.micronaut.http.HttpRequest;
@@ -47,7 +48,8 @@ public class APIGatewayV2HTTPResponseBinder implements TypedRequestArgumentBinde
         ArgumentConversionContext<APIGatewayV2HTTPResponse> context,
         HttpRequest<?> source
     ) {
-        if (source instanceof APIGatewayV2HTTPEventServletRequest<?> req) {
+        // the request, or the request a filter continued with a mutable view of
+        if (ApiGatewayServletRequest.unwrap(source) instanceof APIGatewayV2HTTPEventServletRequest<?> req) {
             return () -> Optional.of(req.getResponse().getNativeResponse());
         }
         return BindingResult.UNSATISFIED;

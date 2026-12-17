@@ -19,6 +19,7 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayV2HTTPEvent;
 import io.micronaut.context.annotation.Requires;
 import io.micronaut.core.annotation.Experimental;
+import io.micronaut.function.aws.proxy.ApiGatewayServletRequest;
 import org.jspecify.annotations.NonNull;
 import io.micronaut.core.async.publisher.Publishers;
 import io.micronaut.http.HttpRequest;
@@ -50,7 +51,13 @@ public class MicronautLambdaAuthenticationFetcher implements AuthenticationFetch
     @Override
     public Publisher<Authentication> fetchAuthentication(HttpRequest<?> request) {
         Optional<Authentication> optionalAuthentication = Optional.empty();
-        if (request instanceof ServletHttpRequest servletHttpRequest) {
+        // the event of the request, also once a filter continued with a mutable view of it: a view has the
+        // authorizer of the event Lambda received, which a filter cannot change
+        Object source = ApiGatewayServletRequest.unwrap(request);
+        if (source == null) {
+            source = request;
+        }
+        if (source instanceof ServletHttpRequest<?, ?> servletHttpRequest) {
             Object nativeRequest = servletHttpRequest.getNativeRequest();
             if (nativeRequest instanceof APIGatewayV2HTTPEvent aPIGatewayV2HTTPEvent) {
                 optionalAuthentication = fetchAuthentication(aPIGatewayV2HTTPEvent);
