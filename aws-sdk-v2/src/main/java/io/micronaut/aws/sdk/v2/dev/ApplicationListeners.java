@@ -20,11 +20,17 @@ import io.micronaut.context.BeanDependencyGraph;
 import io.micronaut.context.ConfigurableBeanContext;
 import io.micronaut.context.event.BeanCreatedEventListener;
 import io.micronaut.context.event.BeanInitializedEventListener;
+import io.micronaut.context.reload.ClassChange;
+import io.micronaut.context.reload.ClassChangeEvent;
 import io.micronaut.core.annotation.Internal;
+import io.micronaut.core.reflect.GenericTypeUtils;
 import io.micronaut.core.type.Argument;
 import io.micronaut.inject.BeanDefinition;
 import org.jspecify.annotations.Nullable;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Type;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -39,7 +45,11 @@ import java.util.function.Predicate;
  * listener applies to is therefore not retained, whatever the listener did, rather than the objects the SDK built
  * from it being read.
  *
- * <p>Read once, from the definitions of the context, as the context stops for a restart.</p>
+ * <p>Read once, from the definitions of the context, as the context stops for a restart, and from the classes the
+ * restart adds or changes, as the next generation's classloader loads them: a listener that first appears in the next
+ * generation would customize the builder of a client that the next context adopts instead of building, so it counts
+ * too. A changed class counts when it is such a listener, or declares a method or field, a factory method for
+ * instance, of such a listener type. The classes are loaded without being initialized.</p>
  *
  * @author graemerocher
  * @since 5.2.0
@@ -57,6 +67,16 @@ final class ApplicationListeners {
      * @param isApplicationClass Whether a class is of the application, which the restart replaces
      */
     ApplicationListeners(BeanContext beanContext, Predicate<Class<?>> isApplicationClass) {
+        this(beanContext, isApplicationClass, null);
+    }
+
+    /**
+     * @param beanContext The context
+     * @param isApplicationClass Whether a class is of the application, which the restart replaces
+     * @param change The change behind the restart, whose added and modified classes may declare listeners of the next
+     * generation, or null
+     */
+    ApplicationListeners(BeanContext beanContext, Predicate<Class<?>> isApplicationClass, @Nullable ClassChangeEvent change) {
         this.beanContext = beanContext;
         List<Listener> found = new ArrayList<>();
         for (Class<?> listenerType : LISTENER_TYPES) {
@@ -72,7 +92,58 @@ final class ApplicationListeners {
                 }
             }
         }
+        if (change != null) {
+            nextGeneration(change, found);
+        }
         this.listeners = List.copyOf(found);
+    }
+
+    /**
+     * Adds the listeners that the classes the change adds or modifies declare, as the next generation loads them.
+     */
+    private static void nextGeneration(ClassChangeEvent change, List<Listener> found) {
+        for (ClassChange classChange : change.changes()) {
+            if (classChange.kind() == ClassChange.Kind.REMOVED) {
+                continue;
+            }
+            try {
+                Class<?> type = Class.forName(classChange.className(), false, change.newLoader());
+                for (Class<?> listenerType : LISTENER_TYPES) {
+                    // an interface or an abstract class counts too: an unchanged bean implementing it is a listener of
+                    // the next generation when the change made it extend a listener type
+                    if (listenerType.isAssignableFrom(type)) {
+                        found.add(new Listener(type, listened(GenericTypeUtils.resolveTypeArguments(type, listenerType))));
+                    }
+                }
+                // a factory method or field of the next generation that produces a listener
+                for (Method method : type.getDeclaredMethods()) {
+                    produced(type, method.getReturnType(), method.getGenericReturnType(), found);
+                }
+                for (Field field : type.getDeclaredFields()) {
+                    produced(type, field.getType(), field.getGenericType(), found);
+                }
+            } catch (ClassNotFoundException | LinkageError e) {
+                // a class the next generation cannot load declares nothing it would run
+            }
+        }
+    }
+
+    private static void produced(Class<?> declaring, Class<?> type, Type genericType, List<Listener> found) {
+        for (Class<?> listenerType : LISTENER_TYPES) {
+            if (listenerType.isAssignableFrom(type)) {
+                Class<?>[] arguments = type == listenerType
+                    ? GenericTypeUtils.resolveTypeArguments(genericType)
+                    : GenericTypeUtils.resolveTypeArguments(type, listenerType);
+                found.add(new Listener(declaring, listened(arguments)));
+            }
+        }
+    }
+
+    /**
+     * The type a listener listens to, from its type arguments: any bean when they are unknown.
+     */
+    private static Class<?> listened(Class<?>[] arguments) {
+        return arguments.length == 0 ? Object.class : arguments[0];
     }
 
     /**

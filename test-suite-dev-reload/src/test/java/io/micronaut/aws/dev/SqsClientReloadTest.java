@@ -16,6 +16,7 @@ import software.amazon.awssdk.services.sqs.SqsClient;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -152,12 +153,50 @@ class SqsClientReloadTest {
             harness.source("example.BuilderListener", BUILDER_LISTENER.formatted("second"));
             harness.reload();
             assertEquals(2, harness.generation());
-            assertNotSame(client, harness.context().getBean(SqsClient.class), "a client made from a builder a listener of the application customizes is not retained");
+            SqsClient rebuilt = harness.context().getBean(SqsClient.class);
+            assertNotSame(client, rebuilt, "a client made from a builder a listener of the application customizes is not retained");
+            assertEquals(List.of("second"), generationHeader(rebuilt));
             assertTrue(createQueue(harness.context(), "dev-reload-listener-two").startsWith("second "));
             client = null;
+            rebuilt = null;
 
             ReloadTck.assertRetiredGenerationsCollected(harness);
         }
+    }
+
+    @Test
+    void aClientIsMadeAgainWhenTheNextGenerationAddsAListenerOfItsBuilder() throws Exception {
+        LocalStackContainer localStack = localStack();
+        try (ReloadHarness harness = ReloadHarness.inDirectory(project)) {
+            harness.property("aws.region", localStack.getRegion());
+            harness.property("aws.access-key-id", localStack.getAccessKey());
+            harness.property("aws.secret-key", localStack.getSecretKey());
+            harness.property("aws.services.sqs.endpoint-override", localStack.getEndpoint().toString());
+            harness.source("example.Probe", PROBE.formatted("first"));
+            harness.start();
+            assertTrue(createQueue(harness.context(), "dev-reload-added-listener-one").startsWith("first "));
+            SqsClient client = harness.context().getBean(SqsClient.class);
+            assertEquals(List.of(), generationHeader(client));
+
+            // the stopping context has no listener of the builder, the next generation does: the client is not adopted,
+            // and the next one is built from the builder the new listener customizes
+            harness.source("example.Probe", PROBE.formatted("second"));
+            harness.source("example.BuilderListener", BUILDER_LISTENER.formatted("second"));
+            harness.reload();
+            assertEquals(2, harness.generation());
+            SqsClient rebuilt = harness.context().getBean(SqsClient.class);
+            assertNotSame(client, rebuilt, "a client whose builder a listener of the next generation customizes is not retained");
+            assertEquals(List.of("second"), generationHeader(rebuilt));
+            assertTrue(createQueue(harness.context(), "dev-reload-added-listener-two").startsWith("second "));
+            client = null;
+            rebuilt = null;
+
+            ReloadTck.assertRetiredGenerationsCollected(harness);
+        }
+    }
+
+    private static List<String> generationHeader(SqsClient client) {
+        return client.serviceClientConfiguration().overrideConfiguration().headers().getOrDefault("x-generation", List.of());
     }
 
     private static String createQueue(ApplicationContext context, String name) {

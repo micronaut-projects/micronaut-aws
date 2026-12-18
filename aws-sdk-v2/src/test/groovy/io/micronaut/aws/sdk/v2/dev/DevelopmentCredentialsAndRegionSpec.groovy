@@ -1,5 +1,6 @@
 package io.micronaut.aws.sdk.v2.dev
 
+import groovy.transform.EqualsAndHashCode
 import io.micronaut.aws.sdk.v2.CredentialsAndRegionFactory
 import io.micronaut.aws.sdk.v2.EnvironmentAwsCredentialsProvider
 import io.micronaut.aws.sdk.v2.EnvironmentAwsRegionProvider
@@ -89,11 +90,11 @@ class DevelopmentCredentialsAndRegionSpec extends Specification {
         where:
         properties                                                                                    | expected
         ['aws.access-key-id': 'id', 'aws.secret-key': 'secret']                                       | AwsBasicCredentials.create('id', 'secret')
-        ['aws.accessKeyId': 'id', 'aws.secretKey': 'secret', 'aws.sessionToken': 'token']             | 'AwsSessionCredentials(id, secret, token)'
+        ['aws.accessKeyId': 'id', 'aws.secretKey': 'secret', 'aws.sessionToken': 'token']             | new SessionCredentials('id', 'secret', 'token')
         ['aws.access-key': 'id', 'aws.secret-access-key': 'secret']                                   | AwsBasicCredentials.create('id', 'secret')
         ['aws.access-key-id': 'id', 'aws.access-key': 'other', 'aws.secret-key': 'secret',
          'aws.secret-access-key': 'other']                                                            | AwsBasicCredentials.create('id', 'secret')
-        ['aws.access-key-id': ' id ', 'aws.secret-key': ' secret ', 'aws.session-token': ' token ']   | 'AwsSessionCredentials(id, secret, token)'
+        ['aws.access-key-id': ' id ', 'aws.secret-key': ' secret ', 'aws.session-token': ' token ']   | new SessionCredentials('id', 'secret', 'token')
         ['aws.access-key-id': 'id']                                                                   | 'SdkClientException'
         ['aws.access-key-id': '  ', 'aws.secret-key': 'secret']                                       | 'SdkClientException'
         ['aws.region': 'eu-west-1']                                                                   | 'SdkClientException'
@@ -225,12 +226,34 @@ class DevelopmentCredentialsAndRegionSpec extends Specification {
         try {
             def credentials = resolution.call()
             if (credentials instanceof software.amazon.awssdk.auth.credentials.AwsSessionCredentials) {
-                return "AwsSessionCredentials(${credentials.accessKeyId()}, ${credentials.secretAccessKey()}, ${credentials.sessionToken()})".toString()
+                return new SessionCredentials(credentials.accessKeyId(), credentials.secretAccessKey(), credentials.sessionToken())
             }
             return credentials
         } catch (software.amazon.awssdk.core.exception.SdkClientException e) {
             assert e.message.startsWith('Unable to load AWS credentials from environment')
             return 'SdkClientException'
+        }
+    }
+
+    /**
+     * Session credentials, compared by all their values and shown by their access key id alone, so that a failed
+     * comparison does not print a secret, one the environment supplied for instance.
+     */
+    @EqualsAndHashCode
+    static final class SessionCredentials {
+        final String accessKeyId
+        final String secretAccessKey
+        final String sessionToken
+
+        SessionCredentials(String accessKeyId, String secretAccessKey, String sessionToken) {
+            this.accessKeyId = accessKeyId
+            this.secretAccessKey = secretAccessKey
+            this.sessionToken = sessionToken
+        }
+
+        @Override
+        String toString() {
+            "AwsSessionCredentials(accessKeyId=${accessKeyId}, secretAccessKey=*** Sensitive Data Redacted ***, sessionToken=*** Sensitive Data Redacted ***)".toString()
         }
     }
 

@@ -19,7 +19,10 @@ import io.micronaut.aws.ua.UserAgentProvider;
 import io.micronaut.context.BeanContext;
 import io.micronaut.context.BeanRegistration;
 import io.micronaut.context.env.DevelopmentActive;
+import io.micronaut.context.event.ApplicationEventListener;
 import io.micronaut.context.reload.BeanRetentionPolicy;
+import io.micronaut.context.reload.ClassChangeEvent;
+import io.micronaut.context.reload.ReloadStrategy;
 import io.micronaut.core.annotation.Internal;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
@@ -56,7 +59,9 @@ import java.util.function.Predicate;
  *     <li>an {@link SdkClient}, {@link SdkHttpClient} or {@link SdkAsyncHttpClient} made from a bean that a
  *     {@code BeanCreatedEventListener} or {@code BeanInitializedEventListener} of the application applies to, such as
  *     its builder, whatever the listener gave it: this is decided from the definitions of the context and its
- *     dependency graph, not from what the SDK built;</li>
+ *     dependency graph, not from what the SDK built. A listener that a class the restart adds or changes declares
+ *     counts too, since the next context would adopt the client instead of building it from the builder that
+ *     listener customizes;</li>
  *     <li>an {@link SdkClient} whose class, credentials or endpoint provider, auth schemes, or execution interceptors,
  *     metric publishers, retry strategy or its configurator, retry policy, scheduled executor, with the thread factory
  *     and rejection handler of a thread pool, profile file supplier or signers of its override configuration, as the
@@ -75,13 +80,14 @@ import java.util.function.Predicate;
 @Internal
 @Singleton
 @DevelopmentActive
-final class DevelopmentAwsRetentionPolicy implements BeanRetentionPolicy {
+final class DevelopmentAwsRetentionPolicy implements BeanRetentionPolicy, ApplicationEventListener<ClassChangeEvent> {
 
     private static final Logger LOG = LoggerFactory.getLogger(DevelopmentAwsRetentionPolicy.class);
 
     private final BeanContext beanContext;
     private final Predicate<Class<?>> isApplicationClass;
     private @Nullable ApplicationListeners listeners;
+    private @Nullable ClassChangeEvent change;
 
     /**
      * @param beanContext The context, whose listeners and dependency graph tell what the clients were made from
@@ -98,6 +104,20 @@ final class DevelopmentAwsRetentionPolicy implements BeanRetentionPolicy {
     DevelopmentAwsRetentionPolicy(BeanContext beanContext, Predicate<Class<?>> isApplicationClass) {
         this.beanContext = beanContext;
         this.isApplicationClass = isApplicationClass;
+    }
+
+    /**
+     * Records the change behind a restart, which the launcher publishes to the stopping context before it asks the
+     * policies, so that the listeners of the next generation count.
+     *
+     * @param event The change
+     */
+    @Override
+    public synchronized void onApplicationEvent(ClassChangeEvent event) {
+        if (event.strategy() == ReloadStrategy.RESTART) {
+            change = event;
+            listeners = null;
+        }
     }
 
     @Override
@@ -130,7 +150,7 @@ final class DevelopmentAwsRetentionPolicy implements BeanRetentionPolicy {
         ApplicationListeners found = listeners;
         if (found == null) {
             // read as the context stops, which is when the policy is asked, so that a listener added meanwhile counts
-            found = new ApplicationListeners(beanContext, isApplicationClass);
+            found = new ApplicationListeners(beanContext, isApplicationClass, change);
             listeners = found;
         }
         return found;
