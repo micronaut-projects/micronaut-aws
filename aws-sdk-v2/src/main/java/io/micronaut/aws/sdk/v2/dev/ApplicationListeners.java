@@ -18,10 +18,12 @@ package io.micronaut.aws.sdk.v2.dev;
 import io.micronaut.context.BeanContext;
 import io.micronaut.context.BeanDependencyGraph;
 import io.micronaut.context.ConfigurableBeanContext;
+import io.micronaut.context.annotation.Requires;
 import io.micronaut.context.event.BeanCreatedEventListener;
 import io.micronaut.context.event.BeanInitializedEventListener;
 import io.micronaut.context.reload.ClassChange;
 import io.micronaut.context.reload.ClassChangeEvent;
+import io.micronaut.core.annotation.AnnotationValue;
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.type.Argument;
 import io.micronaut.inject.BeanDefinition;
@@ -46,7 +48,8 @@ import java.util.function.Predicate;
  * that applies to its builder in the next context but did not in the stopping one would never run on it. The
  * listeners the stopping context finds count, their conditions evaluated against the configuration of the restart, as
  * do those of the bean definitions generated for the classes the restart adds or changes, as the next generation's
- * classloader loads them. Only generated definitions are read, not the signatures of other classes.</p>
+ * classloader loads them, whose conditions hold. Only generated definitions are read, not the signatures of other
+ * classes.</p>
  *
  * @author graemerocher
  * @since 5.2.0
@@ -55,6 +58,16 @@ import java.util.function.Predicate;
 final class ApplicationListeners {
 
     private static final List<Class<?>> LISTENER_TYPES = List.of(BeanCreatedEventListener.class, BeanInitializedEventListener.class);
+
+    /**
+     * The members of {@link Requires} whose result the stopping context settles, holding the configuration of the
+     * restart: the others, on beans, classes, resources or a condition of the application, may hold in the next
+     * generation, which adds or changes them, and not in the stopping one.
+     */
+    private static final Set<String> SETTLED_REQUIREMENTS = Set.of(
+        "env", "notEnv", "property", "value", "notEquals", "pattern", "defaultValue", "missingProperty", "os", "notOs",
+        "sdk", "version"
+    );
 
     private final BeanContext beanContext;
     private final List<Listener> listeners;
@@ -89,7 +102,7 @@ final class ApplicationListeners {
             }
         }
         if (change != null) {
-            nextGeneration(change, found);
+            nextGeneration(beanContext, change, found);
         }
         this.listeners = List.copyOf(found);
     }
@@ -97,9 +110,10 @@ final class ApplicationListeners {
     /**
      * Adds the listeners that the bean definitions generated for the classes the change adds or modifies define, as
      * the next generation loads them. A definition that cannot be loaded, such as one referring to a class that is
-     * absent, defines no bean the next context would create.
+     * absent, defines no bean the next context would create, nor does one whose conditions, on the configuration of
+     * the restart that the stopping context holds, do not hold.
      */
-    private static void nextGeneration(ClassChangeEvent change, List<Listener> found) {
+    private static void nextGeneration(BeanContext beanContext, ClassChangeEvent change, List<Listener> found) {
         for (ClassChange classChange : change.changes()) {
             if (classChange.kind() == ClassChange.Kind.REMOVED) {
                 continue;
@@ -110,6 +124,9 @@ final class ApplicationListeners {
                     continue;
                 }
                 BeanDefinition<?> definition = (BeanDefinition<?>) type.getDeclaredConstructor().newInstance();
+                if (!enabled(beanContext, definition)) {
+                    continue;
+                }
                 Class<?> beanType = definition.getBeanType();
                 for (Class<?> listenerType : LISTENER_TYPES) {
                     if (listenerType.isAssignableFrom(beanType)) {
@@ -119,6 +136,26 @@ final class ApplicationListeners {
             } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
                 // not a definition the next context would load
             }
+        }
+    }
+
+    /**
+     * Whether the conditions of a definition of the next generation may hold. The stopping context settles only those
+     * on its configuration: a definition with another condition, or one that cannot be evaluated, counts as enabled,
+     * so that the client is made again rather than kept.
+     */
+    private static boolean enabled(BeanContext beanContext, BeanDefinition<?> definition) {
+        try {
+            for (AnnotationValue<Requires> requirement : definition.getAnnotationMetadata().getAnnotationValuesByType(Requires.class)) {
+                for (CharSequence member : requirement.getValues().keySet()) {
+                    if (!SETTLED_REQUIREMENTS.contains(member.toString())) {
+                        return true;
+                    }
+                }
+            }
+            return definition.isEnabled(beanContext);
+        } catch (RuntimeException | LinkageError e) {
+            return true;
         }
     }
 
