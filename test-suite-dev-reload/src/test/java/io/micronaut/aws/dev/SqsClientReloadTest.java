@@ -238,7 +238,13 @@ class SqsClientReloadTest {
             + "aws.secret-key=" + localStack.getSecretKey() + '\n'
             + "aws.services.sqs.endpoint-override=" + localStack.getEndpoint() + '\n';
         try (ReloadHarness harness = ReloadHarness.inDirectory(project)) {
-            harness.resource("application.properties", aws + "feature.enabled=false\n");
+            // the harness writes application.properties from its properties when it starts, and leaves it to the
+            // test afterwards
+            harness.property("aws.region", localStack.getRegion());
+            harness.property("aws.access-key-id", localStack.getAccessKey());
+            harness.property("aws.secret-key", localStack.getSecretKey());
+            harness.property("aws.services.sqs.endpoint-override", localStack.getEndpoint().toString());
+            harness.property("feature.enabled", "false");
             harness.source("example.Probe", PROBE.formatted("first"));
             harness.source("example.FeatureListener", CONDITIONAL_BUILDER_LISTENER);
             harness.start();
