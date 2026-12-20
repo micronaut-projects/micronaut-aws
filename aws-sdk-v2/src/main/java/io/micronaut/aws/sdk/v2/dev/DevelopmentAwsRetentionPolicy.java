@@ -59,9 +59,9 @@ import java.util.function.Predicate;
  *     <li>an {@link SdkClient}, {@link SdkHttpClient} or {@link SdkAsyncHttpClient} made from a bean that a
  *     {@code BeanCreatedEventListener} or {@code BeanInitializedEventListener} of the application applies to, such as
  *     its builder, whatever the listener gave it: this is decided from the definitions of the context and its
- *     dependency graph, not from what the SDK built. A listener that a class the restart adds or changes declares
- *     counts too, since the next context would adopt the client instead of building it from the builder that
- *     listener customizes;</li>
+ *     dependency graph, not from what the SDK built. A listener that a definition generated for a class the
+ *     restart adds or changes defines counts too, since the next context would adopt the client instead of building
+ *     it from the builder that listener customizes;</li>
  *     <li>an {@link SdkClient} whose class, credentials or endpoint provider, auth schemes, or execution interceptors,
  *     metric publishers, retry strategy or its configurator, retry policy, scheduled executor, with the thread factory
  *     and rejection handler of a thread pool, profile file supplier or signers of its override configuration, as the

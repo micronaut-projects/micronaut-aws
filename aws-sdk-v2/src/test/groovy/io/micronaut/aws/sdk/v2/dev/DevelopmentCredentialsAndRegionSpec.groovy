@@ -10,6 +10,9 @@ import io.micronaut.context.BeanLocator
 import io.micronaut.context.BeanRegistration
 import io.micronaut.context.env.DevelopmentMode
 import io.micronaut.context.reload.BeanRetentionPolicy
+import io.micronaut.context.reload.ClassChange
+import io.micronaut.context.reload.ClassChangeEvent
+import io.micronaut.context.reload.ReloadStrategy
 import io.micronaut.core.value.PropertyResolver
 import io.micronaut.inject.BeanDefinition
 import io.micronaut.inject.BeanIdentifier
@@ -182,6 +185,29 @@ class DevelopmentCredentialsAndRegionSpec extends Specification {
         context.close()
     }
 
+    void "a changed class whose signature names an absent optional type does not interrupt the listeners of the next generation"() {
+        given:
+        ApplicationContext context = ApplicationContext.run((DevelopmentMode.PROPERTY): 'true')
+        ClassLoader next = new HidingLoader(UsesOptionalType.classLoader)
+        Method items = next.loadClass(UsesOptionalType.name).getMethod('items')
+        ClassChangeEvent change = new ClassChangeEvent(this, Set.of(), next, [
+            new ClassChange(UsesOptionalType.name, ClassChange.Kind.MODIFIED),
+            new ClassChange('example.Missing', ClassChange.Kind.ADDED)
+        ], ReloadStrategy.RESTART)
+
+        when: 'the class loads in the next generation, but its generic signature does not resolve'
+        items.genericReturnType
+
+        then:
+        thrown(TypeNotPresentException)
+
+        expect: 'the listeners are read from generated definitions only, so neither class keeps them from being read'
+        new ApplicationListeners(context, { false }, change).customizing(context.getBeanDefinition(AwsRegionProviderChain)) == null
+
+        cleanup:
+        context.close()
+    }
+
     void "the policy abstains on a client whose override configuration holds only what the SDK and the JDK built"() {
         given:
         ApplicationContext context = ApplicationContext.run((DevelopmentMode.PROPERTY): 'true')
@@ -275,6 +301,34 @@ class DevelopmentCredentialsAndRegionSpec extends Specification {
     /**
      * Defines {@link ApplicationInterceptor} again, as the loader of the application's classes would.
      */
+    /**
+     * Defines {@link UsesOptionalType} again without {@link OptionalType}, as the loader of a generation built without
+     * an optional dependency would.
+     */
+    static class HidingLoader extends ClassLoader {
+        HidingLoader(ClassLoader parent) {
+            super(parent)
+        }
+
+        @Override
+        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            if (name == OptionalType.name) {
+                throw new ClassNotFoundException(name)
+            }
+            if (name == UsesOptionalType.name) {
+                synchronized (getClassLoadingLock(name)) {
+                    Class<?> loaded = findLoadedClass(name)
+                    if (loaded == null) {
+                        byte[] bytes = parent.getResourceAsStream(name.replace('.', '/') + '.class').bytes
+                        loaded = defineClass(name, bytes, 0, bytes.length)
+                    }
+                    return loaded
+                }
+            }
+            return super.loadClass(name, resolve)
+        }
+    }
+
     static class ApplicationLoader extends ClassLoader {
         ApplicationLoader(ClassLoader parent) {
             super(parent)

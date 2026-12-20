@@ -71,6 +71,41 @@ class SqsClientReloadTest {
         }
         """;
 
+    private static final String CONDITIONAL_BUILDER_LISTENER = """
+        package example;
+
+        import io.micronaut.context.annotation.Requires;
+        import io.micronaut.context.event.BeanCreatedEvent;
+        import io.micronaut.context.event.BeanCreatedEventListener;
+        import jakarta.inject.Singleton;
+        import software.amazon.awssdk.services.sqs.SqsClientBuilder;
+
+        @Singleton
+        @Requires(property = "feature.enabled", value = "true")
+        public class FeatureListener implements BeanCreatedEventListener<SqsClientBuilder> {
+            @Override
+            public SqsClientBuilder onCreated(BeanCreatedEvent<SqsClientBuilder> event) {
+                return event.getBean().overrideConfiguration(configuration -> configuration.putHeader("x-generation", "feature"));
+            }
+        }
+        """;
+
+    private static final String LISTENER_HOLDER = """
+        package example;
+
+        import io.micronaut.context.event.BeanCreatedEventListener;
+        import software.amazon.awssdk.services.sqs.SqsClientBuilder;
+
+        public class ListenerHolder {
+            // a field of a listener type, in a class that is no bean: no listener of the context
+            BeanCreatedEventListener<SqsClientBuilder> listener;
+
+            public String name() {
+                return "%s";
+            }
+        }
+        """;
+
     private static LocalStackContainer localStack;
 
     @TempDir
@@ -190,6 +225,67 @@ class SqsClientReloadTest {
             assertTrue(createQueue(harness.context(), "dev-reload-added-listener-two").startsWith("second "));
             client = null;
             rebuilt = null;
+
+            ReloadTck.assertRetiredGenerationsCollected(harness);
+        }
+    }
+
+    @Test
+    void aClientIsMadeAgainWhenAChangeOfConfigurationEnablesAListenerOfItsBuilder() throws Exception {
+        LocalStackContainer localStack = localStack();
+        String aws = "aws.region=" + localStack.getRegion() + '\n'
+            + "aws.access-key-id=" + localStack.getAccessKey() + '\n'
+            + "aws.secret-key=" + localStack.getSecretKey() + '\n'
+            + "aws.services.sqs.endpoint-override=" + localStack.getEndpoint() + '\n';
+        try (ReloadHarness harness = ReloadHarness.inDirectory(project)) {
+            harness.resource("application.properties", aws + "feature.enabled=false\n");
+            harness.source("example.Probe", PROBE.formatted("first"));
+            harness.source("example.FeatureListener", CONDITIONAL_BUILDER_LISTENER);
+            harness.start();
+            assertTrue(createQueue(harness.context(), "dev-reload-enabled-listener-one").startsWith("first "));
+            SqsClient client = harness.context().getBean(SqsClient.class);
+            assertEquals(List.of(), generationHeader(client));
+
+            // the listener, unchanged, is disabled in the first generation and enabled in the next one by a property
+            // outside aws, which the stopping context evaluates its condition against: the client is not adopted, and
+            // the next one is built from the builder the listener customizes
+            harness.resource("application.properties", aws + "feature.enabled=true\n");
+            harness.source("example.Probe", PROBE.formatted("second"));
+            harness.reload();
+            assertEquals(2, harness.generation());
+            SqsClient rebuilt = harness.context().getBean(SqsClient.class);
+            assertNotSame(client, rebuilt, "a client whose builder a listener the next context enables customizes is not retained");
+            assertEquals(List.of("feature"), generationHeader(rebuilt));
+            assertTrue(createQueue(harness.context(), "dev-reload-enabled-listener-two").startsWith("second "));
+            client = null;
+            rebuilt = null;
+
+            ReloadTck.assertRetiredGenerationsCollected(harness);
+        }
+    }
+
+    @Test
+    void aChangedClassHoldingAListenerTypedFieldKeepsTheClient() throws Exception {
+        LocalStackContainer localStack = localStack();
+        try (ReloadHarness harness = ReloadHarness.inDirectory(project)) {
+            harness.property("aws.region", localStack.getRegion());
+            harness.property("aws.access-key-id", localStack.getAccessKey());
+            harness.property("aws.secret-key", localStack.getSecretKey());
+            harness.property("aws.services.sqs.endpoint-override", localStack.getEndpoint().toString());
+            harness.source("example.Probe", PROBE.formatted("first"));
+            harness.source("example.ListenerHolder", LISTENER_HOLDER.formatted("first"));
+            harness.start();
+            assertTrue(createQueue(harness.context(), "dev-reload-holder-one").startsWith("first "));
+            SqsClient client = harness.context().getBean(SqsClient.class);
+
+            // the changed class stores a listener but defines none: the client is adopted
+            harness.source("example.ListenerHolder", LISTENER_HOLDER.formatted("second"));
+            harness.reload();
+            assertEquals(2, harness.generation());
+            ReloadTck.assertRetained(harness, client);
+            assertSame(client, harness.context().getBean(SqsClient.class));
+            assertTrue(createQueue(harness.context(), "dev-reload-holder-two").startsWith("first "));
+            client = null;
 
             ReloadTck.assertRetiredGenerationsCollected(harness);
         }
