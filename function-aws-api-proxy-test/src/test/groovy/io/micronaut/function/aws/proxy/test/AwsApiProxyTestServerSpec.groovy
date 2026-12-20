@@ -111,8 +111,34 @@ class AwsApiProxyTestServerSpec extends Specification {
         "Hello World" == response.body.get()
     }
 
+    void 'a HEAD request has no body'() {
+        when:
+        HttpResponse<?> response = client.toBlocking().exchange(HttpRequest.HEAD('/test'))
+
+        then:
+        response.status == HttpStatus.OK
+        !response.body.isPresent()
+    }
+
+    void 'every value of a header is sent'() {
+        when:
+        HttpResponse<?> response = client.toBlocking().exchange(HttpRequest.GET('/multi-header'), String)
+
+        then:
+        response.status == HttpStatus.OK
+        response.headers.getAll('X-Multi') == ['first', 'second']
+    }
+
     @Controller
     static class TestController {
+        @Get(value = '/multi-header', produces = MediaType.TEXT_PLAIN)
+        HttpResponse<String> multiHeader() {
+            HttpResponse<String> response = HttpResponse.ok('multi')
+            response.headers.add('X-Multi', 'first')
+            response.headers.add('X-Multi', 'second')
+            response
+        }
+
         @Get(value = '/test', produces = MediaType.TEXT_PLAIN)
         String test() {
             'good'
