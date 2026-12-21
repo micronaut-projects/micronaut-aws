@@ -17,6 +17,8 @@ package io.micronaut.function.aws.proxy.security;
 
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayV2HTTPEvent;
+import com.amazonaws.services.lambda.runtime.events.ApplicationLoadBalancerRequestEvent;
+import io.micronaut.context.annotation.Property;
 import io.micronaut.context.annotation.Requires;
 import io.micronaut.core.annotation.Experimental;
 import org.jspecify.annotations.NonNull;
@@ -25,6 +27,7 @@ import io.micronaut.http.HttpRequest;
 import io.micronaut.security.authentication.Authentication;
 import io.micronaut.security.filters.AuthenticationFetcher;
 import io.micronaut.servlet.http.ServletHttpRequest;
+import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import org.reactivestreams.Publisher;
 
@@ -36,6 +39,12 @@ import java.util.Optional;
 /**
  * An authentication fetcher for Request Context Authorizer.
  *
+ * <p>An API Gateway request (payload v1 or v2) is authenticated with the claims of the authorizer of its event.
+ * An Application Load Balancer request is authenticated with its {@code x-amzn-oidc-identity} header only if
+ * {@value #TRUST_ALB_OIDC_IDENTITY_HEADER} is {@code true}: only a load balancer with an {@code authenticate-oidc}
+ * action sets that header, otherwise the client's value is passed through. No other request is authenticated with
+ * the header.</p>
+ *
  * @author sdelamo
  * @since 4.0.0
  */
@@ -43,23 +52,53 @@ import java.util.Optional;
 @Singleton
 @Requires(classes = AuthenticationFetcher.class)
 public class MicronautLambdaAuthenticationFetcher implements AuthenticationFetcher<HttpRequest<?>> {
+
+    /**
+     * Whether to authenticate an Application Load Balancer request with its {@code x-amzn-oidc-identity} header.
+     * Enable it only if every load balancer that invokes the function has an {@code authenticate-oidc} action and
+     * nothing else can invoke the function with an Application Load Balancer event. Default {@code false}.
+     *
+     * @since 5.1.2
+     */
+    public static final String TRUST_ALB_OIDC_IDENTITY_HEADER = "aws.lambda.alb.trust-oidc-identity-header";
+
     private static final String HEADER_OIDC_IDENTITY = "x-amzn-oidc-identity";
     private static final String CLAIM_SUB = "sub";
     private static final String CLAIMS = "claims";
 
+    private final boolean trustAlbOidcIdentityHeader;
+
+    /**
+     * Creates a fetcher that never authenticates a request with its {@code x-amzn-oidc-identity} header.
+     */
+    public MicronautLambdaAuthenticationFetcher() {
+        this(false);
+    }
+
+    /**
+     * @param trustAlbOidcIdentityHeader Whether to authenticate an Application Load Balancer request with its
+     *                                   {@code x-amzn-oidc-identity} header
+     * @since 5.1.2
+     */
+    @Inject
+    public MicronautLambdaAuthenticationFetcher(@Property(name = TRUST_ALB_OIDC_IDENTITY_HEADER, defaultValue = "false") boolean trustAlbOidcIdentityHeader) {
+        this.trustAlbOidcIdentityHeader = trustAlbOidcIdentityHeader;
+    }
+
     @Override
     public Publisher<Authentication> fetchAuthentication(HttpRequest<?> request) {
         Optional<Authentication> optionalAuthentication = Optional.empty();
-        if (request instanceof ServletHttpRequest servletHttpRequest) {
+        if (request instanceof ServletHttpRequest<?, ?> servletHttpRequest) {
             Object nativeRequest = servletHttpRequest.getNativeRequest();
             if (nativeRequest instanceof APIGatewayV2HTTPEvent aPIGatewayV2HTTPEvent) {
                 optionalAuthentication = fetchAuthentication(aPIGatewayV2HTTPEvent);
             } else if (nativeRequest instanceof APIGatewayProxyRequestEvent apiGatewayProxyRequestEvent) {
                 optionalAuthentication = fetchAuthentication(apiGatewayProxyRequestEvent);
+            } else if (trustAlbOidcIdentityHeader && nativeRequest instanceof ApplicationLoadBalancerRequestEvent) {
+                // only a load balancer with an authenticate-oidc action sets the header: API Gateway, and a load
+                // balancer without that action, pass the client's value through
+                optionalAuthentication = fetchAuthenticationFromHeader(request);
             }
-        }
-        if (optionalAuthentication.isEmpty()) {
-            optionalAuthentication = fetchAuthenticationFromHeader(request);
         }
         return optionalAuthentication.map(Publishers::just).orElseGet(Publishers::empty);
     }
