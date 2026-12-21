@@ -1129,10 +1129,8 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
 
         @Override
         public void setConversionService(ConversionService conversionService) {
-            FormAwareParameters local = viewParameters.get();
-            if (local != null) {
-                local.setConversionService(conversionService);
-            }
+            // kept by the parameters, which are built only once read, for whenever they are
+            getParameters().setConversionService(conversionService);
         }
 
         @Override

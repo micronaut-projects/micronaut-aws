@@ -313,6 +313,11 @@ class ApiGatewayServletRequestTest {
         assertEquals(new Wrapped("10"), converting.getParameters().get("a", Wrapped.class).orElseThrow());
         assertNull(converting.getParameters().get("dropped"));
 
+        // as does a conversion service set on the view before its parameters are first read
+        MutableHttpRequest<Object> early = request.mutate();
+        early.setConversionService(custom);
+        assertEquals(new Wrapped("9"), early.getParameters().get("a", Wrapped.class).orElseThrow());
+
         // the values of the event its URI does not tell apart stay those of the request
         APIGatewayV2HTTPEventServletRequest<Object> combined = request("GET", "/items", Map.of("q", "a,b"));
         MutableHttpRequest<Object> path = combined.mutate();
