@@ -44,6 +44,7 @@ import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.Charset;
 import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CoderResult;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
@@ -207,9 +208,7 @@ final class ApiGatewayFormDecoder {
      *
      * @param maxFields    The maximum number of fields, or a negative number for no limit
      * @param maxFieldSize The maximum number of bytes of a field before it is decoded, or a negative number for no
-     *                     limit. In a charset whose bytes are not split at {@code 0x26}, see
-     *                     {@link UrlEncodedDecoder#splitsAtBytes(Charset)}, the maximum number of characters, which
-     *                     are no more than its bytes
+     *                     limit, in any charset
      */
     record UrlEncodedLimits(int maxFields, long maxFieldSize) {
 
@@ -253,6 +252,21 @@ final class ApiGatewayFormDecoder {
          * The bytes of a character whose last bytes are in the next buffer.
          */
         private byte[] leftover = ArrayUtils.EMPTY_BYTE_ARRAY;
+        /**
+         * The bytes of the field being read, if the form is split at its characters.
+         */
+        private long pendingCharBytes;
+        /**
+         * Receives one character at a time from the decoder, or both halves of a surrogate pair, so that the bytes of
+         * each are known.
+         */
+        private final CharBuffer oneChar = CharBuffer.allocate(1);
+        private final CharBuffer twoChars = CharBuffer.allocate(2);
+        /**
+         * The bytes of a {@code &} in the charset, without those of a byte order mark or of an escape sequence the
+         * charset writes before it, which are bytes of the field the {@code &} ends.
+         */
+        private final int ampersandBytes;
         private int fields;
 
         private UrlEncodedDecoder(Charset charset, boolean encoded, UrlEncodedLimits limits) {
@@ -263,6 +277,7 @@ final class ApiGatewayFormDecoder {
             this.charDecoder = splitsAtBytes ? null : charset.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPLACE)
                 .onUnmappableCharacter(CodingErrorAction.REPLACE);
+            this.ampersandBytes = "&&".getBytes(charset).length - "&".getBytes(charset).length;
         }
 
         /**
@@ -290,8 +305,8 @@ final class ApiGatewayFormDecoder {
                 // not a collection, so that an iteration cancelled after a field does not decode the rest
                 return () -> new Fields(array);
             }
-            char[] chars = decodeChars(array, false);
-            return () -> new CharFields(chars);
+            ByteBuffer in = withLeftover(array);
+            return () -> new CharFields(in, false);
         }
 
         /**
@@ -306,7 +321,7 @@ final class ApiGatewayFormDecoder {
                     }
                 } else {
                     // the bytes of an incomplete character at the end, replaced like by String#String(byte[], Charset)
-                    new CharFields(decodeChars(ArrayUtils.EMPTY_BYTE_ARRAY, true)).forEachRemaining(result::add);
+                    new CharFields(withLeftover(ArrayUtils.EMPTY_BYTE_ARRAY), true).forEachRemaining(result::add);
                     if (!pendingChars.isEmpty()) {
                         result.add(pendingCharsField());
                     }
@@ -319,37 +334,16 @@ final class ApiGatewayFormDecoder {
         }
 
         /**
-         * @param array       The next bytes of the form
-         * @param endOfInput  Whether they are the last
-         * @return The characters of the bytes read so far that were not decoded yet: the bytes of a character whose
-         * last bytes are not read yet are kept for the next bytes
+         * @param array The next bytes of the form
+         * @return The bytes of a character whose last bytes were not read before, followed by the next bytes
          */
-        private char[] decodeChars(byte[] array, boolean endOfInput) {
-            CharsetDecoder decoder = Objects.requireNonNull(charDecoder);
-            ByteBuffer in;
+        private ByteBuffer withLeftover(byte[] array) {
             if (leftover.length == 0) {
-                in = ByteBuffer.wrap(array);
-            } else {
-                in = ByteBuffer.allocate(leftover.length + array.length).put(leftover).put(array).flip();
+                return ByteBuffer.wrap(array);
             }
-            CharBuffer out = CharBuffer.allocate((int) Math.ceil(in.remaining() * (double) decoder.maxCharsPerByte()) + 2);
-            // with replacements, the decoding ends in an underflow: the rest is an incomplete character
-            while (decoder.decode(in, out, endOfInput).isOverflow()) {
-                out = grow(out);
-            }
-            if (endOfInput) {
-                while (decoder.flush(out).isOverflow()) {
-                    out = grow(out);
-                }
-                leftover = ArrayUtils.EMPTY_BYTE_ARRAY;
-            } else {
-                leftover = new byte[in.remaining()];
-                in.get(leftover);
-            }
-            out.flip();
-            char[] chars = new char[out.remaining()];
-            out.get(chars);
-            return chars;
+            ByteBuffer in = ByteBuffer.allocate(leftover.length + array.length).put(leftover).put(array).flip();
+            leftover = ArrayUtils.EMPTY_BYTE_ARRAY;
+            return in;
         }
 
         private static RawFormField urlEncodedField(String pair, Charset charset, boolean encoded) {
@@ -362,12 +356,6 @@ final class ApiGatewayFormDecoder {
                 value = decoded;
             }
             return field(new FormFieldMetadata(name, null, null), value.getBytes(charset));
-        }
-
-        private static CharBuffer grow(CharBuffer out) {
-            CharBuffer larger = CharBuffer.allocate(out.capacity() * 2 + 16);
-            out.flip();
-            return larger.put(out);
         }
 
         private void checkFieldSize(long size) {
@@ -392,6 +380,7 @@ final class ApiGatewayFormDecoder {
         private RawFormField pendingCharsField() {
             String pair = pendingChars.toString();
             pendingChars.setLength(0);
+            pendingCharBytes = 0;
             return emit(pair);
         }
 
@@ -441,39 +430,95 @@ final class ApiGatewayFormDecoder {
         }
 
         /**
-         * The fields the characters of a buffer end: the characters up to the next {@code &} are only scanned to
-         * know whether there is a next field, the field is decoded by {@link #next()}, its escapes in the charset of
-         * the form.
+         * The fields the characters of a buffer end: the bytes are decoded one character at a time, up to the next
+         * {@code &}, to know whether there is a next field and how many bytes the field has, and the field is decoded
+         * by {@link #next()}, its escapes in the charset of the form.
          */
         private final class CharFields implements Iterator<RawFormField> {
 
-            private final char[] chars;
-            private int position;
+            private final ByteBuffer in;
+            private final boolean endOfInput;
             private boolean ready;
+            private boolean exhausted;
 
-            private CharFields(char[] chars) {
-                this.chars = chars;
+            /**
+             * @param in         The bytes to decode
+             * @param endOfInput Whether they are the last of the form
+             */
+            private CharFields(ByteBuffer in, boolean endOfInput) {
+                this.in = in;
+                this.endOfInput = endOfInput;
             }
 
             @Override
             public boolean hasNext() {
-                while (!ready && position < chars.length) {
-                    int start = position;
-                    int end = start;
-                    while (end < chars.length && chars[end] != '&') {
-                        end++;
+                CharsetDecoder decoder = Objects.requireNonNull(charDecoder);
+                while (!ready && !exhausted) {
+                    int before = in.position();
+                    CharBuffer out = oneChar.clear();
+                    CoderResult result = decoder.decode(in, out, endOfInput);
+                    if (result.isOverflow() && out.position() == 0) {
+                        // both halves of a surrogate pair
+                        out = twoChars.clear();
+                        result = decoder.decode(in, out, endOfInput);
                     }
-                    pendingChars.append(chars, start, end - start);
-                    checkFieldSize(pendingChars.length());
-                    if (end == chars.length) {
-                        // the rest of the field is in the next bytes
-                        position = end;
+                    out.flip();
+                    if (out.hasRemaining()) {
+                        read(out, in.position() - before);
                     } else {
-                        position = end + 1;
-                        ready = !pendingChars.isEmpty();
+                        // the end of the bytes: with replacements, the decoding ends in an underflow. A stateful
+                        // charset may have read bytes of its own without a character, e.g. an escape sequence
+                        pendingCharBytes += in.position() - before;
+                        checkFieldSize(pendingCharBytes);
+                        finishBuffer(decoder);
                     }
                 }
                 return ready;
+            }
+
+            /**
+             * @param out   The character read, or the halves of a surrogate pair
+             * @param bytes The bytes they were decoded from
+             */
+            private void read(CharBuffer out, int bytes) {
+                if (out.remaining() == 1 && out.get(0) == '&') {
+                    ready = !pendingChars.isEmpty();
+                    if (ready) {
+                        // the bytes read with the '&' before it, e.g. the escape sequence back to ASCII, end the field
+                        pendingCharBytes += Math.max(0, bytes - ampersandBytes);
+                        checkFieldSize(pendingCharBytes);
+                    } else {
+                        // an empty field, which is not one
+                        pendingCharBytes = 0;
+                    }
+                } else {
+                    pendingChars.append(out);
+                    pendingCharBytes += bytes;
+                    checkFieldSize(pendingCharBytes);
+                }
+            }
+
+            /**
+             * Keeps the bytes of an incomplete character for the next bytes, or at the end of the form, reads the
+             * characters a stateful charset has left.
+             */
+            private void finishBuffer(CharsetDecoder decoder) {
+                exhausted = true;
+                if (!endOfInput) {
+                    leftover = new byte[in.remaining()];
+                    in.get(leftover);
+                    return;
+                }
+                CharBuffer out = twoChars.clear();
+                while (decoder.flush(out).isOverflow()) {
+                    out.flip();
+                    read(out, 0);
+                    out = twoChars.clear();
+                }
+                out.flip();
+                if (out.hasRemaining()) {
+                    read(out, 0);
+                }
             }
 
             @Override
@@ -498,13 +543,35 @@ final class ApiGatewayFormDecoder {
         private static final byte CR = '\r';
         private static final byte LF = '\n';
         private static final byte DASH = '-';
+        /**
+         * The bytes besides its delimiter, headers and body a part can have before the delimiter that ends it, besides
+         * the start of that delimiter: the transport padding after its delimiter, at most 256 bytes for the reader,
+         * the line breaks after the delimiter and the headers, and those of the next delimiter.
+         */
+        private static final int PART_FRAMING = 512;
 
         private final MultipartReader reader;
+        private final MultipartReader.Limits limits;
         private final Input input = new Input();
         /**
          * {@code CRLF--boundary}.
          */
         private final byte[] delimiter;
+        /**
+         * The most bytes held after the start of the last delimiter read, or of the form, or a negative number for no
+         * limit: a part with its delimiter, its headers and its body within the limits of the form, see
+         * {@link #PART_FRAMING}.
+         */
+        private final long maxTail;
+        /**
+         * The bytes read after the start of the last delimiter read, or of the form: those of a part whose end is not
+         * read yet, held until it is.
+         */
+        private long tail;
+        /**
+         * The bytes read so far.
+         */
+        private long total;
         /**
          * The bytes read after the last position scanned for a delimiter: fewer than a delimiter and the two bytes
          * that tell whether it is the close delimiter. Like for the reader, the first delimiter need not be preceded
@@ -525,7 +592,24 @@ final class ApiGatewayFormDecoder {
          */
         MultipartDecoder(MediaType contentType, MultipartReader.Limits limits) {
             this.reader = MultipartReader.of(input, contentType, limits);
+            this.limits = limits;
             this.delimiter = ("\r\n--" + contentType.getParametersMap().get("boundary")).getBytes(StandardCharsets.ISO_8859_1);
+            this.maxTail = limits.maxHeaderSize() < 0 || limits.maxPartSize() < 0 ? -1
+                // its own delimiter and the start of the one that ends it
+                : 2L * delimiter.length + limits.maxHeaderSize() + limits.maxPartSize() + PART_FRAMING;
+        }
+
+        /**
+         * @param contentType The content type of a multipart form
+         * @return Whether it has a valid boundary, see {@link #MultipartDecoder(MediaType, MultipartReader.Limits)}
+         */
+        static boolean hasValidBoundary(MediaType contentType) {
+            try {
+                new MultipartDecoder(contentType, MultipartReader.Limits.UNLIMITED);
+                return true;
+            } catch (IllegalArgumentException e) {
+                return false;
+            }
         }
 
         /**
@@ -541,8 +625,9 @@ final class ApiGatewayFormDecoder {
             if (array.length == 0) {
                 return Collections.emptyList();
             }
-            input.add(array);
             scan(array);
+            checkHeld(array.length);
+            input.add(array);
             // not a collection, so that an iteration cancelled after a part does not read the rest
             return () -> new Iterator<>() {
                 @Override
@@ -611,9 +696,29 @@ final class ApiGatewayFormDecoder {
         }
 
         /**
-         * Counts the delimiters in the bytes read so far, up to the close delimiter.
+         * Refuses the bytes read so far if they exceed the limits of the form before the reader is given them: the
+         * whole form, or the part whose end is not read yet, which would otherwise be held until its end is read.
+         *
+         * @param length The number of bytes just read
+         */
+        private void checkHeld(int length) {
+            total += length;
+            if (limits.maxTotalSize() >= 0 && total > limits.maxTotalSize()) {
+                throw new ContentLengthExceededException("The multipart body exceeds the maximum allowed content length [" + limits.maxTotalSize() + "]");
+            }
+            // the preamble before the first delimiter and the epilogue after the close delimiter are only held to the
+            // limit of the whole form, as by the reader
+            if (maxTail >= 0 && delimiters > 0 && !closeDelimiterRead && tail > maxTail) {
+                throw new ContentLengthExceededException("A multipart part exceeds the maximum allowed content length [" + limits.maxPartSize() + "]");
+            }
+        }
+
+        /**
+         * Counts the delimiters in the bytes read so far, up to the close delimiter, and the bytes read after the
+         * start of the last one.
          */
         private void scan(byte[] array) {
+            tail += array.length;
             if (closeDelimiterRead) {
                 return;
             }
@@ -622,6 +727,8 @@ final class ApiGatewayFormDecoder {
             while (i + delimiter.length + 2 <= length) {
                 if (delimiterAt(array, i)) {
                     delimiters++;
+                    // the bytes from this delimiter on, those of the window included
+                    tail = length - i;
                     if (byteAt(array, i + delimiter.length) == DASH && byteAt(array, i + delimiter.length + 1) == DASH) {
                         closeDelimiterRead = true;
                         window = ArrayUtils.EMPTY_BYTE_ARRAY;

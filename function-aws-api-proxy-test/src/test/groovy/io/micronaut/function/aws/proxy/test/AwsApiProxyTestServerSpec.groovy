@@ -7,6 +7,7 @@ import io.micronaut.context.annotation.Property
 import io.micronaut.context.env.Environment
 import io.micronaut.function.aws.MicronautLambdaContext
 import io.micronaut.function.aws.proxy.payload2.APIGatewayV2HTTPEventFunction
+import io.micronaut.http.HttpHeaders
 import io.micronaut.http.HttpRequest
 import io.micronaut.http.HttpResponse
 import io.micronaut.http.HttpStatus
@@ -14,6 +15,7 @@ import io.micronaut.http.MediaType
 import io.micronaut.http.annotation.Body
 import io.micronaut.http.annotation.Controller
 import io.micronaut.http.annotation.Get
+import io.micronaut.http.annotation.Head
 import io.micronaut.http.annotation.Post
 import io.micronaut.http.annotation.QueryValue
 import io.micronaut.http.client.HttpClient
@@ -120,6 +122,16 @@ class AwsApiProxyTestServerSpec extends Specification {
         !response.body.isPresent()
     }
 
+    void 'a HEAD response keeps its length without a body'() {
+        when:
+        HttpResponse<?> response = client.toBlocking().exchange(HttpRequest.HEAD('/known-length'))
+
+        then:
+        response.status == HttpStatus.OK
+        response.headers.get(HttpHeaders.CONTENT_LENGTH) == '11'
+        !response.body.isPresent()
+    }
+
     void 'every value of a header is sent'() {
         when:
         HttpResponse<?> response = client.toBlocking().exchange(HttpRequest.GET('/multi-header'), String)
@@ -137,6 +149,11 @@ class AwsApiProxyTestServerSpec extends Specification {
             response.headers.add('X-Multi', 'first')
             response.headers.add('X-Multi', 'second')
             response
+        }
+
+        @Head('/known-length')
+        HttpResponse<?> knownLength() {
+            HttpResponse.ok().header(HttpHeaders.CONTENT_LENGTH, '11')
         }
 
         @Get(value = '/test', produces = MediaType.TEXT_PLAIN)

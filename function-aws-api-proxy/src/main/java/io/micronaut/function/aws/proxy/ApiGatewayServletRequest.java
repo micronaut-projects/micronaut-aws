@@ -65,6 +65,7 @@ import io.micronaut.servlet.http.ParsedBodyHolder;
 import io.micronaut.web.router.MethodBasedRouteInfo;
 import io.micronaut.web.router.RouteAttributes;
 import org.reactivestreams.Publisher;
+import reactor.core.publisher.Flux;
 import org.slf4j.Logger;
 
 import java.io.BufferedReader;
@@ -330,11 +331,13 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
     private Publisher<RawFormField> formFields(ByteBody byteBody, boolean encoded) {
         MediaType contentType = getContentType().orElse(null);
         if (bodySet || contentType == null || !isFormSubmission(contentType)) {
-            if (byteBody instanceof CloseableByteBody closeable) {
-                // the publisher owns the bytes
-                closeable.close();
-            }
+            // the publisher owns the bytes
+            release(byteBody);
             throw new IllegalStateException("Not a form Content-Type. Please check hasFormBody() before calling this method.");
+        }
+        Publisher<RawFormField> invalid = invalidBoundary(byteBody, contentType);
+        if (invalid != null) {
+            return invalid;
         }
         // the bytes are read without holding them rather than buffered: like on the Netty server, the buffer limit
         // applies to each field the form binders keep, not to the whole form
@@ -346,6 +349,36 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
         }
         // each part is read once the bytes up to its end are read, and held to the limits of the server
         return ApiGatewayFormDecoder.multipart(buffers, contentType, multipartLimits);
+    }
+
+    /**
+     * @param byteBody    The bytes to read the fields from, which the publisher would own
+     * @param contentType The content type of the form
+     * @return The failure of a multipart form without a valid boundary, once the bytes are released, else
+     * {@code null}
+     */
+    private static @Nullable Publisher<RawFormField> invalidBoundary(ByteBody byteBody, MediaType contentType) {
+        if (!MediaType.MULTIPART_FORM_DATA_TYPE.matches(contentType) || ApiGatewayFormDecoder.MultipartDecoder.hasValidBoundary(contentType)) {
+            return null;
+        }
+        // no publisher reads the bytes
+        release(byteBody);
+        return ApiGatewayFormDecoder.multipart(Flux.empty(), contentType, MultipartReader.Limits.UNLIMITED);
+    }
+
+    /**
+     * Releases the bytes given to read the fields of a form from, which the publisher would own, when there is no
+     * publisher to read them.
+     *
+     * @param byteBody The bytes
+     */
+    private static void release(ByteBody byteBody) {
+        if (byteBody instanceof CloseableByteBody closeable) {
+            closeable.close();
+        } else {
+            // claimed, so that no one else reads them
+            byteBody.move().close();
+        }
     }
 
     @Override
@@ -611,8 +644,11 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
         for (RawFormField field : fields) {
             try (field) {
                 if (field.metadata().fileName() == null) {
+                    // like the form binders, in the charset of a part, else in the charset of the form
+                    MediaType partType = field.metadata().mediaType();
+                    Charset fieldCharset = partType == null ? charset : partType.getCharset().orElse(charset);
                     formParameters.computeIfAbsent(field.metadata().name(), name -> new ArrayList<>())
-                        .add(((AvailableByteBody) field.byteBody()).toString(charset));
+                        .add(((AvailableByteBody) field.byteBody()).toString(fieldCharset));
                 }
             }
         }
@@ -769,15 +805,19 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
     /**
      * The parameters of a request or of a view: those of the URI, the fields of the form body while the Content-Type
      * is a form one, and the parameters added to them. The parameters of the URI and of the form are built again once
-     * the fields of the form body are no longer parameters, or now are, because a filter changed the Content-Type, and
-     * the parameters added are added to them again.
+     * the fields of the form body are no longer parameters, or now are, or are decoded otherwise, because a filter
+     * changed the Content-Type, e.g. its charset, and the parameters added are added to them again.
      */
     private final class FormAwareParameters implements MutableHttpParameters {
 
         private final Function<Boolean, MutableHttpParameters> builder;
         private final Map<String, List<String>> added = new LinkedHashMap<>();
         private @Nullable MutableHttpParameters current;
-        private boolean withForm;
+        /**
+         * The Content-Type and the charset the fields of the form body were decoded with, {@code null} if they are not
+         * parameters.
+         */
+        private @Nullable String formType;
         private @Nullable ConversionService parametersConversionService;
 
         /**
@@ -799,9 +839,12 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
         }
 
         private synchronized MutableHttpParameters current() {
-            boolean form = getContentType().map(ApiGatewayServletRequest.this::isFormSubmission).orElse(false);
+            MediaType contentType = getContentType().orElse(null);
+            boolean form = contentType != null && isFormSubmission(contentType);
+            // the fields depend on the media type of the form, e.g. its boundary, and on its charset
+            String type = form ? contentType + ";" + getCharacterEncoding().name() : null;
             MutableHttpParameters local = current;
-            if (local == null || form != withForm) {
+            if (local == null || !Objects.equals(type, formType)) {
                 local = builder.apply(form);
                 for (Map.Entry<String, List<String>> entry : added.entrySet()) {
                     local.add(entry.getKey(), List.copyOf(entry.getValue()));
@@ -810,7 +853,7 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
                     local.setConversionService(parametersConversionService);
                 }
                 current = local;
-                withForm = form;
+                formType = type;
             }
             return local;
         }
@@ -1069,9 +1112,9 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
          */
         private void checkBodyNotSet(@Nullable ByteBody byteBody) {
             if (viewBodySet) {
-                if (byteBody instanceof CloseableByteBody closeable) {
+                if (byteBody != null) {
                     // no publisher owns the bytes, as when the request refuses them
-                    closeable.close();
+                    release(byteBody);
                 }
                 throw new IllegalStateException("The body of the request was set: it has no form fields to read");
             }

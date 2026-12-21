@@ -2,6 +2,7 @@ package io.micronaut.function.aws.proxy;
 
 import com.amazonaws.services.lambda.runtime.events.APIGatewayV2HTTPEvent;
 import io.micronaut.core.convert.ConversionService;
+import io.micronaut.core.execution.ExecutionFlow;
 import io.micronaut.core.io.buffer.ReadBuffer;
 import io.micronaut.function.aws.proxy.payload2.APIGatewayV2HTTPEventServletRequest;
 import io.micronaut.http.HttpHeaders;
@@ -10,7 +11,9 @@ import io.micronaut.http.MediaType;
 import io.micronaut.http.MutableHttpRequest;
 import io.micronaut.http.body.AvailableByteBody;
 import io.micronaut.http.body.ByteBody;
+import io.micronaut.http.body.CloseableAvailableByteBody;
 import io.micronaut.http.body.CloseableByteBody;
+import io.micronaut.http.body.InternalByteBody;
 import io.micronaut.http.body.stream.BodySizeLimits;
 import io.micronaut.http.exceptions.ContentLengthExceededException;
 import io.micronaut.http.exceptions.HttpStatusException;
@@ -18,9 +21,11 @@ import io.micronaut.http.form.FormCapableHttpRequest;
 import io.micronaut.http.form.MultipartReader;
 import io.micronaut.http.multipart.RawFormField;
 import org.junit.jupiter.api.Test;
+import org.reactivestreams.Publisher;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Sinks;
 
+import java.io.InputStream;
 import java.lang.reflect.Proxy;
 import java.net.URLEncoder;
 import java.nio.charset.Charset;
@@ -29,6 +34,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -278,6 +284,101 @@ class ApiGatewayServletRequestFormTest {
         List<String> fields = Flux.from(request.getRawFormFields()).take(1).map(ApiGatewayServletRequestFormTest::text).collectList().block();
 
         assertEquals(List.of("first=1"), fields);
+    }
+
+    @Test
+    void aMultipartFormWithoutAValidBoundaryReleasesTheBytesItIsGivenToReadFieldsFrom() {
+        List<BiFunction<FormCapableHttpRequest<?>, ByteBody, Publisher<RawFormField>>> overloads = List.of(
+            FormCapableHttpRequest::getRawFormFields,
+            FormCapableHttpRequest::getEncodedFormFields
+        );
+        for (BiFunction<FormCapableHttpRequest<?>, ByteBody, Publisher<RawFormField>> overload : overloads) {
+            APIGatewayV2HTTPEventServletRequest<Object> request = request(MediaType.MULTIPART_FORM_DATA, "");
+            AtomicBoolean closed = new AtomicBoolean();
+            CloseableByteBody body = (CloseableByteBody) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{CloseableByteBody.class}, (proxy, method, args) -> {
+                if (method.getName().equals("close")) {
+                    closed.set(true);
+                    return null;
+                }
+                throw new UnsupportedOperationException(method.getName());
+            });
+
+            Publisher<RawFormField> fields = overload.apply(request, body);
+
+            // released before the fields are read, since no publisher reads the bytes
+            assertTrue(closed.get());
+            HttpStatusException e = assertThrows(HttpStatusException.class, () -> Flux.from(fields).blockLast());
+            assertEquals(HttpStatus.BAD_REQUEST, e.getStatus());
+
+            // bytes that cannot be closed themselves are claimed and released
+            AtomicBoolean movedClosed = new AtomicBoolean();
+            CloseableByteBody moved = (CloseableByteBody) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[]{CloseableByteBody.class}, (proxy, method, args) -> {
+                if (method.getName().equals("close")) {
+                    movedClosed.set(true);
+                    return null;
+                }
+                throw new UnsupportedOperationException(method.getName());
+            });
+            Publisher<RawFormField> otherFields = overload.apply(request, new MoveOnlyByteBody(moved));
+
+            assertTrue(movedClosed.get());
+            assertThrows(HttpStatusException.class, () -> Flux.from(otherFields).blockLast());
+        }
+    }
+
+    @Test
+    void theParametersOfAFormAreDecodedAgainOnceItsCharsetChangesWithTheParametersAdded() {
+        APIGatewayV2HTTPEventServletRequest<Object> request = request(MediaType.APPLICATION_FORM_URLENCODED + "; charset=ISO-8859-1", "a=caf%E9");
+        assertEquals("caf\u00e9", request.getParameters().get("a"));
+        request.getParameters().add("q", "added");
+
+        request.getHeaders().set(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_FORM_URLENCODED + "; charset=UTF-8");
+
+        // the escape is not a character in UTF-8, so it is replaced
+        assertEquals("caf\ufffd", request.getParameters().get("a"));
+        assertEquals("added", request.getParameters().get("q"));
+    }
+
+    /**
+     * Bytes that cannot be closed themselves, only claimed.
+     */
+    private static final class MoveOnlyByteBody extends InternalByteBody {
+
+        private final CloseableByteBody moved;
+
+        private MoveOnlyByteBody(CloseableByteBody moved) {
+            this.moved = moved;
+        }
+
+        @Override
+        public CloseableByteBody move() {
+            return moved;
+        }
+
+        @Override
+        public ExecutionFlow<? extends CloseableAvailableByteBody> bufferFlow() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public Publisher<ReadBuffer> toReadBufferPublisher() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public CloseableByteBody split(SplitBackpressureMode backpressureMode) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public OptionalLong expectedLength() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public InputStream toInputStream() {
+            throw new UnsupportedOperationException();
+        }
     }
 
     private static APIGatewayV2HTTPEventServletRequest<Object> request(String body) {

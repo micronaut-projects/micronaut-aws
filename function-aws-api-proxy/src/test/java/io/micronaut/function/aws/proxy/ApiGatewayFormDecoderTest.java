@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -219,6 +220,104 @@ class ApiGatewayFormDecoderTest {
                 .map(ApiGatewayFormDecoderTest::text).collectList().block();
             assertEquals(List.of("a=1", "b=" + "2".repeat(100), "c="), fields, "buffers of " + size);
         }
+    }
+
+    @Test
+    void aFieldIsHeldToTheLimitInBytesInACharsetSplitAtItsCharacters() {
+        Charset charset = StandardCharsets.UTF_16BE;
+        // five characters, ten bytes
+        byte[] form = "a=bcd&e=f".getBytes(charset);
+
+        assertEquals(List.of("a=bcd", "e=f"), decode(form, charset, false, new ApiGatewayFormDecoder.UrlEncodedLimits(-1, 10)));
+        assertThrows(ContentLengthExceededException.class, () -> decode(form, charset, false, new ApiGatewayFormDecoder.UrlEncodedLimits(-1, 9)));
+    }
+
+    @Test
+    void theEscapeSequencesOfAStatefulCharsetCountTowardsTheLimitOfAField() {
+        Charset charset = Charset.forName("ISO-2022-JP");
+        // the escape sequences to and from the character set of the character are bytes of the field, also the one
+        // back to ASCII just before the '&', and at the end of the form
+        for (String value : new String[]{"\u3046b", "\u3046"}) {
+            byte[] field = ("a=" + value).getBytes(charset);
+            for (String form : new String[]{"a=" + value + "&c=1", "c=1&a=" + value}) {
+                byte[] bytes = form.getBytes(charset);
+                assertEquals(2, decode(bytes, charset, false, new ApiGatewayFormDecoder.UrlEncodedLimits(-1, field.length)).size(), form);
+                assertThrows(ContentLengthExceededException.class, () -> decode(bytes, charset, false, new ApiGatewayFormDecoder.UrlEncodedLimits(-1, field.length - 1)), form);
+            }
+        }
+    }
+
+    @Test
+    void aPartAtTheLimitsOfAPartWithTheMostTransportPaddingIsReadInAnyBytes() {
+        String headers = "Content-Disposition: form-data; name=\"a\"\r\n";
+        String header = "X-Pad: " + "h".repeat(128 - headers.length() - "X-Pad: \r\n\r\n".length()) + "\r\n";
+        String value = "v".repeat(64);
+        // the transport padding the reader allows after the delimiter
+        String form = "--" + BOUNDARY + " ".repeat(256) + "\r\n" + headers + header + "\r\n" + value
+            + "\r\n--" + BOUNDARY + " ".repeat(256) + "\r\n" + part("b", "1") + "\r\n--" + BOUNDARY + "--\r\n";
+        byte[] bytes = form.getBytes(StandardCharsets.UTF_8);
+        MultipartReader.Limits limits = new MultipartReader.Limits(-1, 128, 64, -1);
+
+        for (int size : new int[]{1, 7, 64, bytes.length}) {
+            List<ReadBuffer> buffers = new ArrayList<>();
+            for (int i = 0; i < bytes.length; i += size) {
+                buffers.add(buffer(bytes, i, Math.min(bytes.length, i + size)));
+            }
+            assertEquals(List.of("a=" + value, "b=1"), ApiGatewayFormDecoder.multipart(Flux.fromIterable(buffers), CONTENT_TYPE, limits)
+                .map(ApiGatewayFormDecoderTest::text).collectList().block(), "buffers of " + size);
+        }
+    }
+
+    @Test
+    void thePreambleAndTheEpilogueOfAMultipartFormAreOnlyHeldToTheLimitOfTheForm() {
+        String padding = "x".repeat(1024);
+        byte[] parts = multipart(part("a", "1"));
+        byte[] form = (padding + "\r\n" + new String(parts, StandardCharsets.UTF_8) + padding).getBytes(StandardCharsets.UTF_8);
+        MultipartReader.Limits limits = new MultipartReader.Limits(-1, 128, 10, -1);
+
+        List<ReadBuffer> buffers = new ArrayList<>();
+        for (int i = 0; i < form.length; i += 100) {
+            buffers.add(buffer(form, i, Math.min(form.length, i + 100)));
+        }
+        assertEquals(List.of("a=1"), ApiGatewayFormDecoder.multipart(Flux.fromIterable(buffers), CONTENT_TYPE, limits)
+            .map(ApiGatewayFormDecoderTest::text).collectList().block());
+    }
+
+    @Test
+    void aPartWhoseEndIsNotReadIsRefusedOnceItExceedsTheLimitsOfAPart() {
+        MultipartReader.Limits limits = new MultipartReader.Limits(-1, 128, 10, -1);
+        Sinks.Many<ReadBuffer> bytes = Sinks.many().unicast().onBackpressureBuffer();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        List<String> fields = new CopyOnWriteArrayList<>();
+        ApiGatewayFormDecoder.multipart(bytes.asFlux(), CONTENT_TYPE, limits)
+            .subscribe(field -> fields.add(text(field)), failure::set);
+        byte[] first = ("--" + BOUNDARY + "\r\n" + part("a", "1") + "\r\n--" + BOUNDARY + "\r\n" + part("b", "")).getBytes(StandardCharsets.UTF_8);
+        bytes.tryEmitNext(buffer(first, 0, first.length));
+        assertNull(failure.get());
+
+        // more bytes than a part with its delimiter and headers can have, without the delimiter that ends it
+        byte[] rest = "2".repeat(1024).getBytes(StandardCharsets.UTF_8);
+        bytes.tryEmitNext(buffer(rest, 0, rest.length));
+
+        assertInstanceOf(ContentLengthExceededException.class, failure.get());
+        // the part that ended was read
+        assertEquals(List.of("a=1"), fields);
+    }
+
+    @Test
+    void aMultipartFormIsRefusedOnceItExceedsTheLimitOfTheForm() {
+        MultipartReader.Limits limits = new MultipartReader.Limits(-1, -1, -1, 128);
+        Sinks.Many<ReadBuffer> bytes = Sinks.many().unicast().onBackpressureBuffer();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        ApiGatewayFormDecoder.multipart(bytes.asFlux(), CONTENT_TYPE, limits).subscribe(RawFormField::close, failure::set);
+        byte[] first = ("--" + BOUNDARY + "\r\n" + part("a", "1".repeat(32))).getBytes(StandardCharsets.UTF_8);
+        bytes.tryEmitNext(buffer(first, 0, first.length));
+        assertNull(failure.get());
+
+        byte[] rest = "1".repeat(64).getBytes(StandardCharsets.UTF_8);
+        bytes.tryEmitNext(buffer(rest, 0, rest.length));
+
+        assertInstanceOf(ContentLengthExceededException.class, failure.get());
     }
 
     private static Flux<RawFormField> multipart(byte[] form, MultipartReader.Limits limits) {

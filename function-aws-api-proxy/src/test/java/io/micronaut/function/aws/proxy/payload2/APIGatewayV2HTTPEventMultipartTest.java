@@ -7,12 +7,15 @@ import io.micronaut.context.annotation.Requires;
 import io.micronaut.core.util.StringUtils;
 import io.micronaut.function.aws.proxy.utils.MockContext;
 import io.micronaut.http.HttpHeaders;
+import io.micronaut.http.HttpRequest;
 import io.micronaut.http.MediaType;
 import io.micronaut.http.annotation.Body;
 import io.micronaut.http.annotation.Controller;
 import io.micronaut.http.annotation.Post;
 import org.junit.jupiter.api.Test;
 
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.TreeMap;
@@ -64,6 +67,23 @@ class APIGatewayV2HTTPEventMultipartTest {
         assertFalse(response.getBody().contains("Malformed multipart header"), response.getBody());
     }
 
+    @Test
+    void aTextFieldIsReadInTheCharsetOfItsPartByTheParametersAsByTheBodyBinder() {
+        byte[] value = "caf\u00e9".getBytes(StandardCharsets.ISO_8859_1);
+        byte[] head = ("--" + BOUNDARY + "\r\nContent-Disposition: form-data; name=\"a\"\r\nContent-Type: text/plain; charset=ISO-8859-1\r\n\r\n")
+            .getBytes(StandardCharsets.UTF_8);
+        byte[] tail = ("\r\n--" + BOUNDARY + "--\r\n").getBytes(StandardCharsets.UTF_8);
+        byte[] body = new byte[head.length + value.length + tail.length];
+        System.arraycopy(head, 0, body, 0, head.length);
+        System.arraycopy(value, 0, body, head.length, value.length);
+        System.arraycopy(tail, 0, body, head.length + value.length, tail.length);
+
+        APIGatewayV2HTTPResponse response = handle("/multipart/charset", Base64.getEncoder().encodeToString(body), true, Map.of());
+
+        assertEquals(200, response.getStatusCode());
+        assertEquals("caf\u00e9|caf\u00e9", response.getBody());
+    }
+
     private static String form(int parts, String value) {
         StringBuilder form = new StringBuilder();
         for (int i = 0; i < parts; i++) {
@@ -73,15 +93,20 @@ class APIGatewayV2HTTPEventMultipartTest {
     }
 
     private static APIGatewayV2HTTPResponse handle(String body, Map<String, Object> properties) {
+        return handle("/multipart", body, false, properties);
+    }
+
+    private static APIGatewayV2HTTPResponse handle(String path, String body, boolean base64Encoded, Map<String, Object> properties) {
         APIGatewayV2HTTPEvent event = new APIGatewayV2HTTPEvent();
         event.setVersion("2.0");
         event.setRouteKey("$default");
-        event.setRawPath("/multipart");
+        event.setRawPath(path);
         event.setHeaders(Map.of(HttpHeaders.CONTENT_TYPE, MediaType.MULTIPART_FORM_DATA + "; boundary=" + BOUNDARY));
         event.setBody(body);
+        event.setIsBase64Encoded(base64Encoded);
         APIGatewayV2HTTPEvent.RequestContext.Http http = new APIGatewayV2HTTPEvent.RequestContext.Http();
         http.setMethod("POST");
-        http.setPath("/multipart");
+        http.setPath(path);
         http.setProtocol("HTTP/1.1");
         APIGatewayV2HTTPEvent.RequestContext context = new APIGatewayV2HTTPEvent.RequestContext();
         context.setHttp(http);
@@ -101,6 +126,11 @@ class APIGatewayV2HTTPEventMultipartTest {
         @Post(consumes = MediaType.MULTIPART_FORM_DATA, produces = MediaType.TEXT_PLAIN)
         String fields(@Body Map<String, String> form) {
             return String.valueOf(new TreeMap<>(form).size());
+        }
+
+        @Post(value = "/charset", consumes = MediaType.MULTIPART_FORM_DATA, produces = MediaType.TEXT_PLAIN)
+        String charset(HttpRequest<?> request, @Body Map<String, String> form) {
+            return request.getParameters().get("a") + "|" + form.get("a");
         }
     }
 }

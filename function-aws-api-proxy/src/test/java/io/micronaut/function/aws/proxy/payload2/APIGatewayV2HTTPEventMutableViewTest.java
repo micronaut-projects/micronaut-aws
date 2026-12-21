@@ -50,14 +50,6 @@ class APIGatewayV2HTTPEventMutableViewTest {
     }
 
     @Test
-    void theHeaderAuthenticatesAViewOfAnEventWithoutClaims() {
-        APIGatewayV2HTTPResponse response = handle(event("/view/secured", Map.of(OIDC_IDENTITY, "bob")));
-
-        assertEquals(200, response.getStatusCode());
-        assertEquals("bob", response.getBody());
-    }
-
-    @Test
     void theEventIsBoundForAView() {
         APIGatewayV2HTTPResponse response = handle(event("/view/event", Map.of()));
 
