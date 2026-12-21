@@ -289,6 +289,15 @@ class ApiGatewayServletRequestTest {
         assertEquals("2", unreadView.getParameters().get("added"));
         assertNull(unreadView.getParameters().get("later"));
 
+        // a view whose URI was never set keeps the URI of the parameters it read, whatever the request becomes
+        APIGatewayV2HTTPEventServletRequest<Object> original = request("GET", "/items", Map.of("q", "1"));
+        MutableHttpRequest<Object> reading = original.mutate();
+        assertEquals("1", reading.getParameters().get("q"));
+        original.uri(URI.create("/items?q=2"));
+        assertEquals("q=1", reading.getUri().getRawQuery());
+        assertEquals("1", reading.getParameters().get("q"));
+        assertEquals("2", original.getParameters().get("q"));
+
         // and whatever it becomes after they were
         MutableHttpRequest<Object> moved = request.mutate();
         moved.getParameters().add("mine", "4");

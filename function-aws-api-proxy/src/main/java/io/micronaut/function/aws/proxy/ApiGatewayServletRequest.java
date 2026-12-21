@@ -1107,30 +1107,31 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
 
         @Override
         public MutableHttpParameters getParameters() {
+            if (viewUri == null) {
+                // the view takes the URI of the request with its parameters, so that the URI and the parameters of
+                // the view stay those of the same query whatever the request becomes, and a change of them stays in
+                // the view
+                uri(ApiGatewayServletRequest.this.getUri());
+            }
+            return parameters();
+        }
+
+        /**
+         * @return The parameters of the view, without the view taking the URI of the request: built only once read
+         */
+        private FormAwareParameters parameters() {
             return cachedParameters(viewParameters, inheritedParameters, withForm -> {
-                URI own = viewUri;
-                if (own == null) {
-                    // a copy of the parameters of the request, so that a change of them stays in the view
-                    return copyOf(ApiGatewayServletRequest.this.getParameters());
-                }
+                URI own = viewUri != null ? viewUri : ApiGatewayServletRequest.this.getUri();
                 Map<String, List<String>> query = viewQueryParameters;
                 return buildParameters(Collections::emptyMap,
                     () -> query != null ? query : new io.micronaut.http.uri.QueryStringDecoder(own).parameters(), withForm);
             });
         }
 
-        private MutableHttpParameters copyOf(io.micronaut.http.HttpParameters parameters) {
-            Map<String, List<String>> values = new LinkedHashMap<>();
-            for (String name : parameters.names()) {
-                values.put(name, List.copyOf(parameters.getAll(name)));
-            }
-            return new MapListOfStringAndMapStringMutableHttpParameters(conversionService, values, Collections.emptyMap());
-        }
-
         @Override
         public void setConversionService(ConversionService conversionService) {
             // kept by the parameters, which are built only once read, for whenever they are
-            getParameters().setConversionService(conversionService);
+            parameters().setConversionService(conversionService);
         }
 
         @Override
