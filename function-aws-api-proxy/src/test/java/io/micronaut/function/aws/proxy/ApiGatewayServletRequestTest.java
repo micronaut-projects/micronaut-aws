@@ -307,6 +307,11 @@ class ApiGatewayServletRequestTest {
         converting.getParameters().setConversionService(custom);
         converting.uri(URI.create("/other?" + request.getUri().getRawQuery()));
         assertEquals(new Wrapped("9"), converting.getParameters().get("a", Wrapped.class).orElseThrow());
+        // whose query changes too, without the parameters added to it before
+        converting.getParameters().add("dropped", "1");
+        converting.uri(URI.create("/again?a=10"));
+        assertEquals(new Wrapped("10"), converting.getParameters().get("a", Wrapped.class).orElseThrow());
+        assertNull(converting.getParameters().get("dropped"));
 
         // the values of the event its URI does not tell apart stay those of the request
         APIGatewayV2HTTPEventServletRequest<Object> combined = request("GET", "/items", Map.of("q", "a,b"));

@@ -894,6 +894,15 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
         }
 
         /**
+         * Builds the parameters again once they are read, e.g. from a URI with another query, without the parameters
+         * added so far, and with the conversion service set.
+         */
+        private synchronized void rebuildWithoutAdded() {
+            added.clear();
+            current = null;
+        }
+
+        /**
          * @return A copy of the parameters added, e.g. for a view of the view these are the parameters of
          */
         private synchronized Map<String, List<String>> added() {
@@ -1028,8 +1037,11 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
         @Override
         public MutableHttpRequest<T> uri(URI uri) {
             if (!Objects.equals(getUri().getRawQuery(), uri.getRawQuery())) {
-                // the query parameters are those of the new URI
-                viewParameters.set(null);
+                // the query parameters are those of the new URI, with the conversion service set on them
+                FormAwareParameters local = viewParameters.get();
+                if (local != null) {
+                    local.rebuildWithoutAdded();
+                }
                 inheritedParameters = Collections.emptyMap();
                 viewQueryParameters = null;
             } else if (viewUri == null) {
