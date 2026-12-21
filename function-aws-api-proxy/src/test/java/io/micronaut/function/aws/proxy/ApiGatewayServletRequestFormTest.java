@@ -27,10 +27,12 @@ import reactor.core.publisher.Sinks;
 
 import java.io.InputStream;
 import java.lang.reflect.Proxy;
+import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -38,6 +40,7 @@ import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -337,6 +340,44 @@ class ApiGatewayServletRequestFormTest {
         // the escape is not a character in UTF-8, so it is replaced
         assertEquals("caf\ufffd", request.getParameters().get("a"));
         assertEquals("added", request.getParameters().get("q"));
+    }
+
+    @Test
+    void theParametersOfAViewHaveTheFieldsTheRequestDecodedWithTheirOwnQuery() {
+        AtomicInteger bodyReads = new AtomicInteger();
+        APIGatewayV2HTTPEvent event = new APIGatewayV2HTTPEvent() {
+            @Override
+            public String getBody() {
+                bodyReads.incrementAndGet();
+                return super.getBody();
+            }
+        };
+        event.setHeaders(new HashMap<>(Map.of(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_FORM_URLENCODED + "; charset=ISO-8859-1")));
+        event.setBody("a=caf%E9");
+        event.setRequestContext(APIGatewayV2HTTPEvent.RequestContext.builder()
+            .withHttp(APIGatewayV2HTTPEvent.RequestContext.Http.builder().withMethod("POST").withPath("/form").build())
+            .build());
+        APIGatewayV2HTTPEventServletRequest<Object> request = new APIGatewayV2HTTPEventServletRequest<>(event, null, ConversionService.SHARED, null);
+        assertEquals("caf\u00e9", request.getParameters().get("a"));
+        int reads = bodyReads.get();
+
+        MutableHttpRequest<Object> view = request.mutate();
+        view.uri(URI.create("/form?q=1"));
+        view.getParameters().add("added", "2");
+
+        // the fields the request decoded, not decoded again
+        assertEquals("caf\u00e9", view.getParameters().get("a"));
+        assertEquals(reads, bodyReads.get());
+        // with the query of the view only
+        assertEquals("1", view.getParameters().get("q"));
+        assertNull(request.getParameters().get("q"));
+        assertNull(request.getParameters().get("added"));
+
+        // decoded again in another charset
+        request.getHeaders().set(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_FORM_URLENCODED + "; charset=UTF-8");
+        assertEquals("caf\ufffd", view.getParameters().get("a"));
+        assertEquals("2", view.getParameters().get("added"));
+        assertTrue(bodyReads.get() > reads);
     }
 
     /**

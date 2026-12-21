@@ -141,6 +141,12 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
     private AsyncRequestBodySource asyncRequestBodySource;
     private BodySizeLimits bodySizeLimits = BodySizeLimits.UNLIMITED;
     private MultipartReader.Limits multipartLimits = MultipartReader.Limits.UNLIMITED;
+    /**
+     * The text fields of the form body last decoded for the parameters, for the media type and the charset of the form
+     * they were decoded in, so that the parameters of a view decode the form only once, see
+     * {@link #getParametersFromBody(Map)}.
+     */
+    private final AtomicReference<DecodedForm> decodedForm = new AtomicReference<>();
     private final ConcurrentLinkedQueue<Runnable> disposalResources = new ConcurrentLinkedQueue<>();
 
     private ByteArrayByteBuffer<T> servletByteBuffer;
@@ -210,6 +216,7 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
      */
     public void setBodySizeLimits(BodySizeLimits bodySizeLimits) {
         this.bodySizeLimits = Objects.requireNonNull(bodySizeLimits, "Body size limits cannot be null");
+        this.decodedForm.set(null);
     }
 
     /**
@@ -222,6 +229,7 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
      */
     public void setMultipartLimits(MultipartReader.Limits multipartLimits) {
         this.multipartLimits = Objects.requireNonNull(multipartLimits, "Multipart limits cannot be null");
+        this.decodedForm.set(null);
     }
 
     /**
@@ -609,12 +617,18 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
         MediaType contentType = getContentType().orElse(null);
         if (contentType != null) {
             try {
+                Charset charset = getCharacterEncoding();
+                String formType = contentType + ";" + charset.name();
+                DecodedForm decoded = decodedForm.get();
+                if (decoded != null && decoded.formType().equals(formType)) {
+                    // the form the parameters of the request or of a view decoded, within the same limits
+                    return new MapListOfStringAndMapStringMutableHttpParameters(conversionService, decoded.mutableFields(), queryStringParameters);
+                }
                 byte[] bodyBytes = getBodyBytes();
                 if (bodyBytes.length > bodySizeLimits.maxBodySize()) {
                     // like the bytes the form binders read
                     throw new ContentLengthExceededException(bodySizeLimits.maxBodySize(), bodyBytes.length);
                 }
-                Charset charset = getCharacterEncoding();
                 List<RawFormField> fields;
                 if (MediaType.MULTIPART_FORM_DATA_TYPE.matches(contentType)) {
                     fields = ApiGatewayFormDecoder.multipart(bodyBytes, contentType, multipartLimits);
@@ -626,7 +640,9 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
                     return new MapListOfStringAndMapStringMutableHttpParameters(conversionService,
                         new QueryStringDecoder(new String(bodyBytes, charset), false).parameters(), queryStringParameters);
                 }
-                bodyParameters = formParameters(fields, charset);
+                DecodedForm form = new DecodedForm(formType, formParameters(fields, charset));
+                decodedForm.set(form);
+                bodyParameters = form.mutableFields();
             } catch (IOException ex) {
                 if (log.isDebugEnabled()) {
                     log.debug("Error decoding form data: " + ex.getMessage(), ex);
@@ -838,6 +854,30 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
             return new MultiValueMutableHttpHeaders(values, conversionService);
         }
         return new CaseInsensitiveMutableHttpHeaders(values, conversionService);
+    }
+
+    /**
+     * The text fields of a form body as the parameters decoded them.
+     *
+     * @param formType The media type of the form with its charset
+     * @param fields   The values of the fields that are not files, by name
+     */
+    private record DecodedForm(String formType, Map<String, List<String>> fields) {
+
+        private DecodedForm {
+            Map<String, List<String>> copy = new LinkedHashMap<>();
+            fields.forEach((name, values) -> copy.put(name, List.copyOf(values)));
+            fields = Collections.unmodifiableMap(copy);
+        }
+
+        /**
+         * @return A copy of the fields, which the parameters built of them may change
+         */
+        private Map<String, List<String>> mutableFields() {
+            Map<String, List<String>> copy = new LinkedHashMap<>();
+            fields.forEach((name, values) -> copy.put(name, new ArrayList<>(values)));
+            return copy;
+        }
     }
 
     /**
