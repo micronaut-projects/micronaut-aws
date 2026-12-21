@@ -4,7 +4,7 @@ micronaut = "5.3.2"
 micronaut-python = "5.3.0"
 micronaut-test = "5.1.1"
 
-bouncycastle = "1.86"
+bouncycastle = "1.87"
 fileupload = '0.0.8'
 logback-json-classic = '0.1.5'
 
@@ -117,4 +117,4 @@ testcontainers-localstack = { module = "org.testcontainers:testcontainers-locals
 testcontainers-junit = { module = "org.testcontainers:testcontainers-junit-jupiter" }
 testcontainers-spock = { module = "org.testcontainers:testcontainers-spock" }
 testcontainers-mongodb = { module = "org.testcontainers:testcontainers-mongodb" }
-testcontainers-floci = { module = "io.floci:testcontainers-floci", version = "2.17.0" }
+testcontainers-floci = { module = "io.floci:testcontainers-floci", version = "2.18.1" }
