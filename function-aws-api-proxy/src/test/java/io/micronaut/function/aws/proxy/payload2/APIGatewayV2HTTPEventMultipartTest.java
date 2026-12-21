@@ -84,6 +84,18 @@ class APIGatewayV2HTTPEventMultipartTest {
         assertEquals("caf\u00e9|caf\u00e9", response.getBody());
     }
 
+    @Test
+    void aTextFieldInAnUnsupportedCharsetIsABadRequestForTheParameters() {
+        for (String charset : new String[]{"x-no-such-charset", "not a charset!"}) {
+            String body = "--" + BOUNDARY + "\r\nContent-Disposition: form-data; name=\"a\"\r\nContent-Type: text/plain; charset=\"" + charset
+                + "\"\r\n\r\nvalue\r\n--" + BOUNDARY + "--\r\n";
+
+            APIGatewayV2HTTPResponse response = handle("/multipart/parameters", body, false, Map.of());
+
+            assertEquals(400, response.getStatusCode(), charset);
+        }
+    }
+
     private static String form(int parts, String value) {
         StringBuilder form = new StringBuilder();
         for (int i = 0; i < parts; i++) {
@@ -131,6 +143,11 @@ class APIGatewayV2HTTPEventMultipartTest {
         @Post(value = "/charset", consumes = MediaType.MULTIPART_FORM_DATA, produces = MediaType.TEXT_PLAIN)
         String charset(HttpRequest<?> request, @Body Map<String, String> form) {
             return request.getParameters().get("a") + "|" + form.get("a");
+        }
+
+        @Post(value = "/parameters", consumes = MediaType.MULTIPART_FORM_DATA, produces = MediaType.TEXT_PLAIN)
+        String parameters(HttpRequest<?> request) {
+            return String.valueOf(request.getParameters().get("a"));
         }
     }
 }

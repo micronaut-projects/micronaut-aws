@@ -728,7 +728,7 @@ final class ApiGatewayFormDecoder {
                 if (delimiterAt(array, i)) {
                     delimiters++;
                     // the bytes from this delimiter on, those of the window included
-                    tail = length - i;
+                    tail = (long) length - i;
                     if (byteAt(array, i + delimiter.length) == DASH && byteAt(array, i + delimiter.length + 1) == DASH) {
                         closeDelimiterRead = true;
                         window = ArrayUtils.EMPTY_BYTE_ARRAY;

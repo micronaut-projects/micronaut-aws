@@ -127,9 +127,19 @@ class ApiGatewayServletRequestTest {
         APIGatewayV2HTTPEventServletRequest<Object> request = request("GET", "/", null, null, null);
         assertNull(request.asyncRequestBody(request));
 
-        request.setAsyncRequestBodySource(r -> null);
+        List<HttpRequest<?>> asked = new ArrayList<>();
+        request.setAsyncRequestBodySource(r -> {
+            asked.add(r);
+            return null;
+        });
+        MutableHttpRequest<Object> view = request.mutate();
         assertNull(request.asyncRequestBody(request));
-        assertNull(((io.micronaut.http.body.AsyncRequestBodySource) request.mutate()).asyncRequestBody(request));
+        assertNull(((io.micronaut.http.body.AsyncRequestBodySource) view).asyncRequestBody(view));
+
+        // the request and its view each ask the source, for the request they are given
+        assertEquals(2, asked.size());
+        assertSame(request, asked.get(0));
+        assertSame(view, asked.get(1));
     }
 
     @Test

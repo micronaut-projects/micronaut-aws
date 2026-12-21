@@ -33,6 +33,7 @@ import io.micronaut.core.util.SupplierUtil;
 import io.micronaut.http.CaseInsensitiveMutableHttpHeaders;
 import io.micronaut.http.FullHttpRequest;
 import io.micronaut.http.HttpMethod;
+import io.micronaut.http.HttpStatus;
 import io.micronaut.http.MediaType;
 import io.micronaut.http.MutableHttpHeaders;
 import io.micronaut.http.MutableHttpParameters;
@@ -49,6 +50,7 @@ import io.micronaut.http.body.DirectByteBodyAccess;
 import io.micronaut.http.body.InternalByteBody;
 import io.micronaut.http.body.stream.BodySizeLimits;
 import io.micronaut.http.exceptions.ContentLengthExceededException;
+import io.micronaut.http.exceptions.HttpStatusException;
 import io.micronaut.http.form.FormCapableHttpRequest;
 import io.micronaut.http.form.MultipartReader;
 import io.micronaut.http.server.HttpServerConfiguration;
@@ -641,18 +643,42 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
      */
     private static Map<String, List<String>> formParameters(List<RawFormField> fields, Charset charset) {
         Map<String, List<String>> formParameters = new LinkedHashMap<>();
-        for (RawFormField field : fields) {
+        for (int i = 0; i < fields.size(); i++) {
+            RawFormField field = fields.get(i);
             try (field) {
                 if (field.metadata().fileName() == null) {
                     // like the form binders, in the charset of a part, else in the charset of the form
-                    MediaType partType = field.metadata().mediaType();
-                    Charset fieldCharset = partType == null ? charset : partType.getCharset().orElse(charset);
+                    Charset fieldCharset = partCharset(field.metadata().mediaType(), charset);
                     formParameters.computeIfAbsent(field.metadata().name(), name -> new ArrayList<>())
                         .add(((AvailableByteBody) field.byteBody()).toString(fieldCharset));
                 }
+            } catch (RuntimeException e) {
+                // the fields not read yet
+                fields.subList(i + 1, fields.size()).forEach(RawFormField::close);
+                throw e;
             }
         }
         return formParameters;
+    }
+
+    /**
+     * @param partType The content type of a part of a multipart form, if it has one
+     * @param charset  The charset of the form
+     * @return The charset of the part, else the charset of the form
+     * @throws HttpStatusException for a charset of the part that is not supported, a bad request
+     */
+    private static Charset partCharset(@Nullable MediaType partType, Charset charset) {
+        if (partType == null) {
+            return charset;
+        }
+        try {
+            return partType.getCharset().orElse(charset);
+        } catch (IllegalArgumentException e) {
+            // an unsupported or illegal charset name, given by the client
+            HttpStatusException badRequest = new HttpStatusException(HttpStatus.BAD_REQUEST, "Unsupported charset of a form part");
+            badRequest.initCause(e);
+            throw badRequest;
+        }
     }
 
     @Override
