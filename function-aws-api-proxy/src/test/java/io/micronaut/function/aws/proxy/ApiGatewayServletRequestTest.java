@@ -171,6 +171,25 @@ class ApiGatewayServletRequestTest {
     }
 
     @Test
+    void theParametersOfAFormWhoseBodyAFilterSetOrClearedAreThoseOfItsQueryOnly() {
+        APIGatewayV2HTTPEventServletRequest<Object> request = request("POST", "/", MediaType.APPLICATION_FORM_URLENCODED, "a=1", null,
+            Map.of("q", "2"));
+        assertEquals("1", request.getParameters().get("a"));
+
+        MutableHttpRequest<Object> view = request.mutate();
+        view.body(null);
+        assertFalse(((FormCapableHttpRequest<?>) view).hasFormBody());
+        assertNull(view.getParameters().get("a"));
+        assertEquals("2", view.getParameters().get("q"));
+        // the request keeps its form
+        assertEquals("1", request.getParameters().get("a"));
+
+        request.body("set");
+        assertNull(request.getParameters().get("a"));
+        assertEquals("2", request.getParameters().get("q"));
+    }
+
+    @Test
     void theParametersOfANewUriAreTheParametersOfTheRequest() {
         APIGatewayV2HTTPEventServletRequest<Object> request = request("GET", "/items", Map.of("a", "1"));
         assertEquals("1", request.getParameters().get("a"));

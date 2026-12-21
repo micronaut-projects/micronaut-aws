@@ -773,7 +773,7 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
     @NonNull
     protected MutableHttpParameters getParameters(@NonNull Supplier<Map<String, String>> queryStringParametersSupplier,
                                                   @NonNull Supplier<Map<String, List<String>>> multiQueryStringParametersSupplier) {
-        return cachedParameters(parameters, Collections.emptyMap(), withForm -> uriChanged
+        return cachedParameters(parameters, Collections.emptyMap(), this::hasFormBody, withForm -> uriChanged
             ? buildParameters(Collections::emptyMap, () -> new io.micronaut.http.uri.QueryStringDecoder(uri).parameters(), withForm)
             : buildParameters(queryStringParametersSupplier, multiQueryStringParametersSupplier, withForm));
     }
@@ -783,17 +783,19 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
      *
      * @param cache   The cache
      * @param added   The parameters added before, e.g. to the view a view was made of
+     * @param formBody Whether the request or the view has a form body, whose fields are then parameters
      * @param builder Builds the parameters of the URI and, if they are parameters, the fields of the form body
      */
     private FormAwareParameters cachedParameters(AtomicReference<FormAwareParameters> cache,
                                                  Map<String, List<String>> added,
+                                                 BooleanSupplier formBody,
                                                  Function<Boolean, MutableHttpParameters> builder) {
         FormAwareParameters local = cache.get();
         if (local == null) {
             synchronized (this) {
                 local = cache.get();
                 if (local == null) {
-                    local = new FormAwareParameters(builder, added);
+                    local = new FormAwareParameters(formBody, builder, added);
                     cache.set(local);
                 }
             }
@@ -888,6 +890,7 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
      */
     private final class FormAwareParameters implements MutableHttpParameters {
 
+        private final BooleanSupplier formBody;
         private final Function<Boolean, MutableHttpParameters> builder;
         private final Map<String, List<String>> added = new LinkedHashMap<>();
         private @Nullable MutableHttpParameters current;
@@ -899,10 +902,12 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
         private @Nullable ConversionService parametersConversionService;
 
         /**
+         * @param formBody Whether the request or the view has a form body, e.g. none once a filter set the body
          * @param builder Builds the parameters of the URI and, if they are parameters, the fields of the form body
          * @param added   The parameters added before
          */
-        private FormAwareParameters(Function<Boolean, MutableHttpParameters> builder, Map<String, List<String>> added) {
+        private FormAwareParameters(BooleanSupplier formBody, Function<Boolean, MutableHttpParameters> builder, Map<String, List<String>> added) {
+            this.formBody = formBody;
             this.builder = builder;
             added.forEach((name, values) -> this.added.put(name, new ArrayList<>(values)));
         }
@@ -953,7 +958,8 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
 
         private synchronized MutableHttpParameters current() {
             MediaType contentType = getContentType().orElse(null);
-            boolean form = contentType != null && isFormSubmission(contentType);
+            // the fields of the body only while it is the form of the event, not once a filter set the body
+            boolean form = contentType != null && formBody.getAsBoolean();
             // the fields depend on the media type of the form, e.g. its boundary, and on its charset
             String type = form ? contentType + ";" + getCharacterEncoding().name() : null;
             MutableHttpParameters local = current;
@@ -1160,7 +1166,7 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
          * @return The parameters of the view, without the view taking the URI of the request: built only once read
          */
         private FormAwareParameters parameters() {
-            return cachedParameters(viewParameters, inheritedParameters, withForm -> {
+            return cachedParameters(viewParameters, inheritedParameters, this::hasFormBody, withForm -> {
                 URI own = viewUri != null ? viewUri : ApiGatewayServletRequest.this.getUri();
                 Map<String, List<String>> query = viewQueryParameters;
                 return buildParameters(Collections::emptyMap,
