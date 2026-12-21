@@ -939,6 +939,11 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
         private @Nullable URI viewUri;
         private @Nullable Object viewBody;
         private boolean viewBodySet;
+        /**
+         * Whether the URI of the view was given another query: its parameters are then those of its URI, else those
+         * of the request, whatever the path of the view.
+         */
+        private boolean viewQueryChanged;
         private final AtomicReference<FormAwareParameters> viewParameters = new AtomicReference<>();
         /**
          * The parameters added to the view this view was made of, which this view has too.
@@ -953,6 +958,7 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
                 this.viewUri = view.viewUri;
                 this.viewBody = view.viewBody;
                 this.viewBodySet = view.viewBodySet;
+                this.viewQueryChanged = view.viewQueryChanged;
                 FormAwareParameters parentParameters = view.viewParameters.get();
                 // a copy, so that a change of the parameters of one view does not change the other
                 this.inheritedParameters = parentParameters == null ? view.inheritedParameters : parentParameters.added();
@@ -977,6 +983,7 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
                 // the query parameters are those of the new URI
                 viewParameters.set(null);
                 inheritedParameters = Collections.emptyMap();
+                viewQueryChanged = true;
             }
             this.viewUri = uri;
             return this;
@@ -1023,8 +1030,9 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
         @Override
         public MutableHttpParameters getParameters() {
             URI changed = viewUri;
-            return cachedParameters(viewParameters, inheritedParameters, withForm -> changed == null
-                // a copy of the parameters of the request, so that a change of them stays in the view
+            return cachedParameters(viewParameters, inheritedParameters, withForm -> changed == null || !viewQueryChanged
+                // a copy of the parameters of the request, those added to it included, while the view has its query,
+                // so that a change of them stays in the view
                 ? copyOf(ApiGatewayServletRequest.this.getParameters())
                 : buildParameters(Collections::emptyMap, () -> new io.micronaut.http.uri.QueryStringDecoder(changed).parameters(), withForm));
         }

@@ -262,6 +262,30 @@ class ApiGatewayServletRequestTest {
     }
 
     @Test
+    void aViewWhoseUriChangesOnlyItsPathHasTheParametersAddedToTheRequest() {
+        APIGatewayV2HTTPEventServletRequest<Object> request = request("GET", "/items", Map.of("a", "1"));
+        request.getParameters().add("added", "2");
+        MutableHttpRequest<Object> view = request.mutate();
+
+        view.uri(URI.create("/elsewhere?" + request.getUri().getRawQuery()));
+
+        assertEquals("1", view.getParameters().get("a"));
+        assertEquals("2", view.getParameters().get("added"));
+        // and a change of them stays in the view
+        view.getParameters().add("more", "3");
+        assertNull(request.getParameters().get("more"));
+
+        // a view given another query keeps the parameters of its URI only, even once the request has that query
+        MutableHttpRequest<Object> other = request.mutate();
+        other.uri(URI.create("/elsewhere?b=5"));
+        request.uri(URI.create("/items?b=5"));
+        request.getParameters().add("later", "6");
+        assertEquals("5", other.getParameters().get("b"));
+        assertNull(other.getParameters().get("added"));
+        assertNull(other.getParameters().get("later"));
+    }
+
+    @Test
     void theFormFieldsOfAViewAreThoseOfTheRequestUntilItsBodyIsSet() {
         APIGatewayV2HTTPEventServletRequest<Object> request = request("POST", "/form", MediaType.APPLICATION_FORM_URLENCODED, "a=1&b=%32", null);
         MutableHttpRequest<Object> view = request.mutate();
