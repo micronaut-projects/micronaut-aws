@@ -1,5 +1,5 @@
 [versions]
-micronaut = "5.3.0"
+micronaut = "5.3.2"
 # The Python compiler and runtime of test-suite-python: only that suite resolves this core version
 micronaut-python = "5.3.0"
 micronaut-test = "5.1.1"
