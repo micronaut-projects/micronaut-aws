@@ -785,6 +785,18 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
         return local;
     }
 
+    /**
+     * @param first  Parameters
+     * @param second Other parameters
+     * @return A copy of the first parameters followed by the second, the values of a name of both in that order
+     */
+    private static Map<String, List<String>> merge(Map<String, List<String>> first, Map<String, List<String>> second) {
+        Map<String, List<String>> merged = new LinkedHashMap<>();
+        first.forEach((name, values) -> merged.put(name, new ArrayList<>(values)));
+        second.forEach((name, values) -> merged.computeIfAbsent(name, k -> new ArrayList<>()).addAll(values));
+        return merged;
+    }
+
     private MutableHttpParameters buildParameters(Supplier<Map<String, String>> queryStringParametersSupplier,
                                                   Supplier<Map<String, List<String>>> multiQueryStringParametersSupplier,
                                                   boolean withForm) {
@@ -853,6 +865,32 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
         private FormAwareParameters(Function<Boolean, MutableHttpParameters> builder, Map<String, List<String>> added) {
             this.builder = builder;
             added.forEach((name, values) -> this.added.put(name, new ArrayList<>(values)));
+        }
+
+        /**
+         * @return A copy of the parameters of the URI, as they are built now, without the fields of the form body or
+         * the parameters added
+         */
+        private Map<String, List<String>> uriParameters() {
+            MutableHttpParameters uriParameters = builder.apply(false);
+            Map<String, List<String>> copy = new LinkedHashMap<>();
+            for (String name : uriParameters.names()) {
+                copy.put(name, List.copyOf(uriParameters.getAll(name)));
+            }
+            return copy;
+        }
+
+        /**
+         * Builds the parameters again once they are read, e.g. from another URI, with the given parameters added
+         * before those added so far, and the conversion service set.
+         *
+         * @param before The parameters to add first
+         */
+        private synchronized void rebuildWith(Map<String, List<String>> before) {
+            Map<String, List<String>> merged = merge(before, added);
+            added.clear();
+            added.putAll(merged);
+            current = null;
         }
 
         /**
@@ -939,16 +977,19 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
         private @Nullable URI viewUri;
         private @Nullable Object viewBody;
         private boolean viewBodySet;
-        /**
-         * Whether the URI of the view was given another query: its parameters are then those of its URI, else those
-         * of the request, whatever the path of the view.
-         */
-        private boolean viewQueryChanged;
         private final AtomicReference<FormAwareParameters> viewParameters = new AtomicReference<>();
         /**
-         * The parameters added to the view this view was made of, which this view has too.
+         * The parameters added before the parameters of this view were built, which this view has too: those added
+         * to the view it was made of, and once it took a URI of its own with the same query, those added to the
+         * request and to this view until then.
          */
         private Map<String, List<String>> inheritedParameters = Collections.emptyMap();
+        /**
+         * The parameters of the query of the request as the request built them when this view took a URI of its own
+         * with the same query, e.g. with the values of an API Gateway event that its URI does not tell apart, else
+         * {@code null}: the parameters of the URI of this view are then those its query is decoded to.
+         */
+        private @Nullable Map<String, List<String>> viewQueryParameters;
 
         /**
          * @param view The view whose changes this view keeps, {@code null} for a view of the request
@@ -958,11 +999,18 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
                 this.viewUri = view.viewUri;
                 this.viewBody = view.viewBody;
                 this.viewBodySet = view.viewBodySet;
-                this.viewQueryChanged = view.viewQueryChanged;
-                FormAwareParameters parentParameters = view.viewParameters.get();
+                this.viewQueryParameters = view.viewQueryParameters;
                 // a copy, so that a change of the parameters of one view does not change the other
-                this.inheritedParameters = parentParameters == null ? view.inheritedParameters : parentParameters.added();
+                this.inheritedParameters = view.addedParameters();
             }
+        }
+
+        /**
+         * @return A copy of the parameters added to this view, those it inherited included
+         */
+        private Map<String, List<String>> addedParameters() {
+            FormAwareParameters local = viewParameters.get();
+            return local == null ? inheritedParameters : local.added();
         }
 
         /**
@@ -983,7 +1031,25 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
                 // the query parameters are those of the new URI
                 viewParameters.set(null);
                 inheritedParameters = Collections.emptyMap();
-                viewQueryChanged = true;
+                viewQueryParameters = null;
+            } else if (viewUri == null) {
+                // from now on, the parameters are those of the URI of the view, whatever the request becomes: those of
+                // the query as the request built them, with the parameters added so far to the request, which the view
+                // had, and to the view
+                ApiGatewayServletRequest.this.getParameters();
+                Map<String, List<String>> requestAdded = Collections.emptyMap();
+                FormAwareParameters requestParameters = ApiGatewayServletRequest.this.parameters.get();
+                if (requestParameters != null) {
+                    viewQueryParameters = requestParameters.uriParameters();
+                    requestAdded = requestParameters.added();
+                }
+                FormAwareParameters local = viewParameters.get();
+                if (local == null) {
+                    inheritedParameters = merge(requestAdded, inheritedParameters);
+                } else {
+                    // built again from the URI of the view, with the conversion service set on them
+                    local.rebuildWith(requestAdded);
+                }
             }
             this.viewUri = uri;
             return this;
@@ -1029,12 +1095,16 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
 
         @Override
         public MutableHttpParameters getParameters() {
-            URI changed = viewUri;
-            return cachedParameters(viewParameters, inheritedParameters, withForm -> changed == null || !viewQueryChanged
-                // a copy of the parameters of the request, those added to it included, while the view has its query,
-                // so that a change of them stays in the view
-                ? copyOf(ApiGatewayServletRequest.this.getParameters())
-                : buildParameters(Collections::emptyMap, () -> new io.micronaut.http.uri.QueryStringDecoder(changed).parameters(), withForm));
+            return cachedParameters(viewParameters, inheritedParameters, withForm -> {
+                URI own = viewUri;
+                if (own == null) {
+                    // a copy of the parameters of the request, so that a change of them stays in the view
+                    return copyOf(ApiGatewayServletRequest.this.getParameters());
+                }
+                Map<String, List<String>> query = viewQueryParameters;
+                return buildParameters(Collections::emptyMap,
+                    () -> query != null ? query : new io.micronaut.http.uri.QueryStringDecoder(own).parameters(), withForm);
+            });
         }
 
         private MutableHttpParameters copyOf(io.micronaut.http.HttpParameters parameters) {

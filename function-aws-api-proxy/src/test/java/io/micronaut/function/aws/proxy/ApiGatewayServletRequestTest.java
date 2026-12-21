@@ -4,6 +4,7 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayV2HTTPEvent;
 import com.amazonaws.services.lambda.runtime.events.ApplicationLoadBalancerRequestEvent;
 import io.micronaut.core.convert.ConversionService;
+import io.micronaut.core.convert.MutableConversionService;
 import io.micronaut.core.type.Argument;
 import io.micronaut.function.aws.proxy.alb.ApplicationLoadBalancerServletRequest;
 import io.micronaut.function.aws.proxy.payload1.ApiGatewayProxyServletRequest;
@@ -275,6 +276,44 @@ class ApiGatewayServletRequestTest {
         view.getParameters().add("more", "3");
         assertNull(request.getParameters().get("more"));
 
+        // the parameters of a view are those of its own URI once it has one, whatever the request becomes before
+        // they are first read
+        APIGatewayV2HTTPEventServletRequest<Object> unread = request("GET", "/items", Map.of("q", "1"));
+        unread.getParameters().add("added", "2");
+        MutableHttpRequest<Object> unreadView = unread.mutate();
+        unreadView.uri(URI.create("/other?q=1"));
+        unread.uri(URI.create("/items?q=2"));
+        unread.getParameters().add("later", "3");
+        assertEquals("q=1", unreadView.getUri().getRawQuery());
+        assertEquals("1", unreadView.getParameters().get("q"));
+        assertEquals("2", unreadView.getParameters().get("added"));
+        assertNull(unreadView.getParameters().get("later"));
+
+        // and whatever it becomes after they were
+        MutableHttpRequest<Object> moved = request.mutate();
+        moved.getParameters().add("mine", "4");
+        moved.uri(URI.create("/other?" + request.getUri().getRawQuery()));
+        request.uri(URI.create("/items?a=9"));
+        request.getParameters().add("added", "7");
+        assertEquals("a=1", moved.getUri().getRawQuery());
+        assertEquals("1", moved.getParameters().get("a"));
+        assertEquals(List.of("2"), moved.getParameters().getAll("added"));
+        assertEquals("4", moved.getParameters().get("mine"));
+
+        // and the conversion service set on its parameters stays theirs
+        MutableHttpRequest<Object> converting = request.mutate();
+        MutableConversionService custom = MutableConversionService.create();
+        custom.addConverter(String.class, Wrapped.class, Wrapped::new);
+        converting.getParameters().setConversionService(custom);
+        converting.uri(URI.create("/other?" + request.getUri().getRawQuery()));
+        assertEquals(new Wrapped("9"), converting.getParameters().get("a", Wrapped.class).orElseThrow());
+
+        // the values of the event its URI does not tell apart stay those of the request
+        APIGatewayV2HTTPEventServletRequest<Object> combined = request("GET", "/items", Map.of("q", "a,b"));
+        MutableHttpRequest<Object> path = combined.mutate();
+        path.uri(URI.create("/other?" + combined.getUri().getRawQuery()));
+        assertEquals(List.of("a", "b"), path.getParameters().getAll("q"));
+
         // a view given another query keeps the parameters of its URI only, even once the request has that query
         MutableHttpRequest<Object> other = request.mutate();
         other.uri(URI.create("/elsewhere?b=5"));
@@ -318,6 +357,12 @@ class ApiGatewayServletRequestTest {
 
     private static void assertNotEquals(String text, InetSocketAddress address) {
         assertTrue(address == null || address.getAddress() == null || !text.equals(address.getAddress().getHostAddress()));
+    }
+
+    /**
+     * A type only a conversion service set on the parameters converts a parameter to.
+     */
+    private record Wrapped(String value) {
     }
 
     private static APIGatewayV2HTTPEventServletRequest<Object> request(String method, String path, Map<String, String> query) {
