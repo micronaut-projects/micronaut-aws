@@ -1,6 +1,6 @@
 This section documents breaking changes between Micronaut AWS versions:
 
-== Micronaut AWS 5.2.0
+== Micronaut AWS 5.1.2
 
 - `MicronautLambdaAuthenticationFetcher` no longer authenticates API Gateway requests (payload v1 or v2) with the `x-amzn-oidc-identity` header. It authenticates them only with the claims of the request's authorizer. By default it doesn't authenticate Application Load Balancer requests with that header either. If every load balancer that invokes your function has an `authenticate-oidc` action, set `aws.lambda.alb.trust-oidc-identity-header: true` to use the header again for Application Load Balancer requests.
 

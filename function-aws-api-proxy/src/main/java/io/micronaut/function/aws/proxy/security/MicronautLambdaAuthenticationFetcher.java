@@ -58,7 +58,7 @@ public class MicronautLambdaAuthenticationFetcher implements AuthenticationFetch
      * Enable it only if every load balancer that invokes the function has an {@code authenticate-oidc} action and
      * nothing else can invoke the function with an Application Load Balancer event. Default {@code false}.
      *
-     * @since 5.2.0
+     * @since 5.1.2
      */
     public static final String TRUST_ALB_OIDC_IDENTITY_HEADER = "aws.lambda.alb.trust-oidc-identity-header";
 
@@ -78,7 +78,7 @@ public class MicronautLambdaAuthenticationFetcher implements AuthenticationFetch
     /**
      * @param trustAlbOidcIdentityHeader Whether to authenticate an Application Load Balancer request with its
      *                                   {@code x-amzn-oidc-identity} header
-     * @since 5.2.0
+     * @since 5.1.2
      */
     @Inject
     public MicronautLambdaAuthenticationFetcher(@Property(name = TRUST_ALB_OIDC_IDENTITY_HEADER, defaultValue = "false") boolean trustAlbOidcIdentityHeader) {
