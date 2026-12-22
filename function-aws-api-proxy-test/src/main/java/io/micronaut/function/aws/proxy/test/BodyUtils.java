@@ -23,8 +23,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
+import java.net.URLEncoder;
 import java.nio.charset.Charset;
+import java.util.Collections;
+import java.util.Map;
 import java.util.Optional;
+import java.util.StringJoiner;
 import java.util.function.Supplier;
 
 /**
@@ -52,6 +56,9 @@ public final class BodyUtils {
             return Optional.of(body.toString());
         } else if (body instanceof byte[] bytes) {
             return Optional.of(new String(bytes, characterEncodingSupplier.get()));
+        } else if (body instanceof Map<?, ?> form && mediaType != null && mediaType.matches(MediaType.APPLICATION_FORM_URLENCODED_TYPE)) {
+            // a form, encoded like the HTTP client encodes it
+            return Optional.of(urlEncoded(form, characterEncodingSupplier.get()));
         } else if (mapFromJson) {
             try {
                 return Optional.of(jsonMapper.writeValueAsString(body));
@@ -61,5 +68,18 @@ public final class BodyUtils {
             }
         }
         return Optional.empty();
+    }
+
+    private static String urlEncoded(Map<?, ?> form, Charset charset) {
+        StringJoiner joiner = new StringJoiner("&");
+        for (Map.Entry<?, ?> entry : form.entrySet()) {
+            String name = URLEncoder.encode(String.valueOf(entry.getKey()), charset);
+            Object value = entry.getValue();
+            Iterable<?> values = value instanceof Iterable<?> iterable ? iterable : Collections.singletonList(value);
+            for (Object v : values) {
+                joiner.add(name + "=" + URLEncoder.encode(v == null ? "" : String.valueOf(v), charset));
+            }
+        }
+        return joiner.toString();
     }
 }
