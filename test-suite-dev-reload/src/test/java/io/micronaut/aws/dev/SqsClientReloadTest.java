@@ -100,6 +100,23 @@ class SqsClientReloadTest {
         }
         """;
 
+    private static final String MARKER_INTERFACE = """
+        package example;
+
+        public interface Marker {
+        }
+        """;
+
+    private static final String MARKER_IMPLEMENTATION = """
+        package example;
+
+        import jakarta.inject.Singleton;
+
+        @Singleton
+        public class MarkerBean implements Marker {
+        }
+        """;
+
     private static final String MARKER_LISTENER = """
         package example;
 
@@ -351,6 +368,38 @@ class SqsClientReloadTest {
             assertNotSame(client, rebuilt, "a client whose builder a listener of the next generation may customize is not retained");
             assertEquals(List.of("marker"), generationHeader(rebuilt));
             assertTrue(createQueue(harness.context(), "dev-reload-marker-listener-two").startsWith("first "));
+            client = null;
+            rebuilt = null;
+
+            ReloadTck.assertRetiredGenerationsCollected(harness);
+        }
+    }
+
+    @Test
+    void aClientIsMadeAgainWhenTheNextGenerationAddsTheBeanAnUnchangedListenerRequires() throws Exception {
+        LocalStackContainer localStack = localStack();
+        try (ReloadHarness harness = ReloadHarness.inDirectory(project)) {
+            harness.property("aws.region", localStack.getRegion());
+            harness.property("aws.access-key-id", localStack.getAccessKey());
+            harness.property("aws.secret-key", localStack.getSecretKey());
+            harness.property("aws.services.sqs.endpoint-override", localStack.getEndpoint().toString());
+            harness.source("example.Probe", PROBE.formatted("first"));
+            harness.source("example.Marker", MARKER_INTERFACE);
+            harness.source("example.MarkerListener", MARKER_LISTENER);
+            harness.start();
+            assertTrue(createQueue(harness.context(), "dev-reload-required-bean-one").startsWith("first "));
+            SqsClient client = harness.context().getBean(SqsClient.class);
+            assertEquals(List.of(), generationHeader(client));
+
+            // the stopping context disabled the listener, whose definition does not change, for the lack of a Marker:
+            // the bean the next generation adds enables it, so the client is made again
+            harness.source("example.MarkerBean", MARKER_IMPLEMENTATION);
+            harness.reload();
+            assertEquals(2, harness.generation());
+            SqsClient rebuilt = harness.context().getBean(SqsClient.class);
+            assertNotSame(client, rebuilt, "a client whose builder an unchanged listener may customize in the next generation is not retained");
+            assertEquals(List.of("marker"), generationHeader(rebuilt));
+            assertTrue(createQueue(harness.context(), "dev-reload-required-bean-two").startsWith("first "));
             client = null;
             rebuilt = null;
 

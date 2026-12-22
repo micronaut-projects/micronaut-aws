@@ -16,20 +16,21 @@
 package io.micronaut.aws.sdk.v2.dev;
 
 import io.micronaut.context.BeanContext;
+import io.micronaut.context.BeanDefinitionsProvider;
 import io.micronaut.context.BeanDependencyGraph;
 import io.micronaut.context.ConfigurableBeanContext;
+import io.micronaut.context.DefaultBeanDefinitionsProvider;
 import io.micronaut.context.annotation.Requires;
 import io.micronaut.context.event.BeanCreatedEventListener;
 import io.micronaut.context.event.BeanInitializedEventListener;
-import io.micronaut.context.reload.ClassChange;
 import io.micronaut.context.reload.ClassChangeEvent;
 import io.micronaut.core.annotation.AnnotationValue;
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.type.Argument;
 import io.micronaut.inject.BeanDefinition;
+import io.micronaut.inject.BeanDefinitionReference;
 import org.jspecify.annotations.Nullable;
 
-import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -47,9 +48,10 @@ import java.util.function.Predicate;
  * <p>Read once, as the context stops for a restart. A client the next context adopts is not built again, so a listener
  * that applies to its builder in the next context but did not in the stopping one would never run on it. The
  * listeners the stopping context finds count, their conditions evaluated against the configuration of the restart, as
- * do those of the bean definitions generated for the classes the restart adds or changes, as the next generation's
- * classloader loads them, whose conditions hold. Only generated definitions are read, not the signatures of other
- * classes.</p>
+ * do those of the bean definitions of the application that the next generation's classloader loads, whose conditions
+ * may hold: the ones the restart adds or changes, and the unchanged ones that the stopping context disabled, whose
+ * condition on a bean, for instance, another class of the restart may meet. Only generated definitions are read, not
+ * the signatures of other classes.</p>
  *
  * @author graemerocher
  * @since 5.2.0
@@ -83,8 +85,7 @@ final class ApplicationListeners {
     /**
      * @param beanContext The context
      * @param isApplicationClass Whether a class is of the application, which the restart replaces
-     * @param change The change behind the restart, whose added and modified classes may define listeners of the next
-     * generation, or null
+     * @param change The change behind the restart, whose classloader loads the listeners of the next generation, or null
      */
     ApplicationListeners(BeanContext beanContext, Predicate<Class<?>> isApplicationClass, @Nullable ClassChangeEvent change) {
         this.beanContext = beanContext;
@@ -102,41 +103,47 @@ final class ApplicationListeners {
             }
         }
         if (change != null) {
-            nextGeneration(beanContext, change, found);
+            nextGeneration(beanContext, isApplicationClass, change, found);
         }
         this.listeners = List.copyOf(found);
     }
 
     /**
-     * Adds the listeners that the bean definitions generated for the classes the change adds or modifies define, as
-     * the next generation loads them. A definition that cannot be loaded, such as one referring to a class that is
-     * absent, defines no bean the next context would create, nor does one whose conditions, on the configuration of
-     * the restart that the stopping context holds, do not hold.
+     * Adds the listeners that the bean definitions of the application define in the next generation, whether or not the
+     * change reaches them: the stopping context keeps no definition of a listener it disabled, whose condition the next
+     * one may meet. A definition that cannot be loaded, such as one referring to a class that is absent, defines no bean
+     * the next context would create, nor does one whose conditions, on the configuration of the restart that the
+     * stopping context holds, do not hold.
      */
-    private static void nextGeneration(BeanContext beanContext, ClassChangeEvent change, List<Listener> found) {
-        for (ClassChange classChange : change.changes()) {
-            if (classChange.kind() == ClassChange.Kind.REMOVED) {
+    private static void nextGeneration(BeanContext beanContext, Predicate<Class<?>> isApplicationClass, ClassChangeEvent change, List<Listener> found) {
+        for (BeanDefinitionReference<?> reference : references(beanContext, change.newLoader())) {
+            if (!isApplicationClass.test(reference.getClass())) {
                 continue;
             }
             try {
-                Class<?> type = Class.forName(classChange.className(), false, change.newLoader());
-                if (!BeanDefinition.class.isAssignableFrom(type) || type.isInterface() || Modifier.isAbstract(type.getModifiers())) {
-                    continue;
-                }
-                BeanDefinition<?> definition = (BeanDefinition<?>) type.getDeclaredConstructor().newInstance();
-                if (!enabled(beanContext, definition)) {
-                    continue;
-                }
-                Class<?> beanType = definition.getBeanType();
+                Class<?> beanType = reference.getBeanType();
                 for (Class<?> listenerType : LISTENER_TYPES) {
                     if (listenerType.isAssignableFrom(beanType)) {
-                        found.add(new Listener(beanType, listened(definition, listenerType)));
+                        BeanDefinition<?> definition = reference.load(beanContext);
+                        if (enabled(beanContext, definition)) {
+                            found.add(new Listener(beanType, listened(definition, listenerType)));
+                        }
                     }
                 }
-            } catch (ReflectiveOperationException | LinkageError | RuntimeException e) {
+            } catch (LinkageError | RuntimeException e) {
                 // not a definition the next context would load
             }
         }
+    }
+
+    /**
+     * The definitions a context finds with a classloader, as the next context, configured like this one, will.
+     */
+    private static List<BeanDefinitionReference<?>> references(BeanContext beanContext, ClassLoader classLoader) {
+        BeanDefinitionsProvider provider = beanContext instanceof ConfigurableBeanContext configurable
+            ? configurable.getContextConfiguration().getBeanDefinitionsProvider()
+            : new DefaultBeanDefinitionsProvider();
+        return provider.provide(classLoader);
     }
 
     /**
