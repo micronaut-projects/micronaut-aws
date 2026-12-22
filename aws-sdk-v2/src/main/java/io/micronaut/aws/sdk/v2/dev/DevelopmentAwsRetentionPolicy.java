@@ -132,7 +132,7 @@ final class DevelopmentAwsRetentionPolicy implements BeanRetentionPolicy, Applic
             || bean instanceof AwsRegionProvider
             || bean instanceof UserAgentProvider
             || bean instanceof ExecutionInterceptor) {
-            reason = isApplicationClass.test(bean.getClass()) ? "it holds the class [" + bean.getClass().getName() + "] of the application" : null;
+            reason = isApplicationClass.test(bean.getClass()) ? holds(bean) : null;
         } else {
             return Decision.ABSTAIN;
         }
@@ -182,10 +182,14 @@ final class DevelopmentAwsRetentionPolicy implements BeanRetentionPolicy, Applic
         }
         for (Object object : held) {
             if (object != null && isApplicationClass.test(object.getClass())) {
-                return "it holds the class [" + object.getClass().getName() + "] of the application";
+                return holds(object);
             }
         }
         return null;
+    }
+
+    private static String holds(Object object) {
+        return "it holds the class [" + object.getClass().getName() + "] of the application";
     }
 
     /**
