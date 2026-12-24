@@ -1032,6 +1032,10 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
         private @Nullable URI viewUri;
         private @Nullable Object viewBody;
         private boolean viewBodySet;
+        /**
+         * The conversion service set on this view, {@code null} while it is that of the request.
+         */
+        private @Nullable ConversionService viewConversionService;
         private final AtomicReference<FormAwareParameters> viewParameters = new AtomicReference<>();
         /**
          * The parameters added before the parameters of this view were built, which this view has too: those added
@@ -1152,7 +1156,9 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
 
         @Override
         public <B> Optional<B> getBody(Argument<B> arg) {
-            return getBody().map(t -> conversionService.convertRequired(t, arg));
+            ConversionService own = viewConversionService;
+            ConversionService converting = own != null ? own : conversionService;
+            return getBody().map(t -> converting.convertRequired(t, arg));
         }
 
         @Override
@@ -1185,6 +1191,7 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
 
         @Override
         public void setConversionService(ConversionService conversionService) {
+            this.viewConversionService = conversionService;
             // kept by the parameters, which are built only once read, for whenever they are
             parameters().setConversionService(conversionService);
         }
@@ -1207,7 +1214,11 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
 
         @Override
         public MutableHttpRequest<T> mutate() {
-            return new MutableView(this);
+            MutableView view = new MutableView(this);
+            if (viewConversionService != null) {
+                view.setConversionService(viewConversionService);
+            }
+            return view;
         }
 
         // the connection is the connection of the request, whatever the URI of the view
