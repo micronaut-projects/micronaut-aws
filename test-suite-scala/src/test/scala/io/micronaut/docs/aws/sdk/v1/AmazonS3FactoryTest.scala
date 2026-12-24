@@ -26,4 +26,4 @@ class AmazonS3FactoryTest:
 
     // The client signs the URL with its own credentials and does not call AWS
     val url = amazonS3.generatePresignedUrl("bucket", "key", Date.from(Instant.now().plusSeconds(60)))
-    assertTrue(url.getQuery.contains("X-Amz-Credential=XXXX%2F"), url.toString)
+    assertTrue(url.getQuery.contains("X-Amz-Credential=XXXX%2F"), "The URL is not signed with the configured access key")
