@@ -3,6 +3,8 @@ package io.micronaut.function.aws.proxy;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayV2HTTPEvent;
 import com.amazonaws.services.lambda.runtime.events.ApplicationLoadBalancerRequestEvent;
+import io.micronaut.core.convert.ArgumentConversionContext;
+import io.micronaut.core.convert.ConversionContext;
 import io.micronaut.core.convert.ConversionService;
 import io.micronaut.core.convert.MutableConversionService;
 import io.micronaut.core.convert.exceptions.ConversionErrorException;
@@ -374,6 +376,7 @@ class ApiGatewayServletRequestTest {
         view.setConversionService(custom);
         view.body("text");
         assertEquals(new Wrapped("text"), view.getBody(type).orElseThrow());
+        assertEquals(new Wrapped("text"), view.getBody(ConversionContext.of(type)).orElseThrow());
 
         // and a view made of it converts its body and parameters as it does
         MutableHttpRequest<?> nested = view.mutate();
@@ -384,6 +387,21 @@ class ApiGatewayServletRequestTest {
         MutableHttpRequest<Object> other = request.mutate();
         other.body("text");
         assertThrows(ConversionErrorException.class, () -> other.getBody(type));
+        assertTrue(other.getBody(ConversionContext.of(type)).isEmpty());
+    }
+
+    @Test
+    void aConversionContextConvertsTheBodyOfARequestWithItsOwnConversionService() {
+        APIGatewayV2HTTPEventServletRequest<Object> request = request("POST", "/items", MediaType.TEXT_PLAIN, "text", null);
+        request.setParsedBody("text");
+        ArgumentConversionContext<Wrapped> context = ConversionContext.of(Wrapped.class);
+        assertTrue(request.getBody(context).isEmpty());
+        MutableConversionService custom = MutableConversionService.create();
+        custom.addConverter(String.class, Wrapped.class, Wrapped::new);
+        request.setConversionService(custom);
+        assertEquals(new Wrapped("text"), request.getBody(context).orElseThrow());
+        // and that of a view without one of its own
+        assertEquals(new Wrapped("text"), request.mutate().getBody(context).orElseThrow());
     }
 
     @Test
