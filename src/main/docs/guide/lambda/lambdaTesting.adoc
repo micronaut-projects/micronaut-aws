@@ -10,11 +10,11 @@ both a no-arg and a one-arg constructor, the latter being used to inject the tes
 snippet::io.micronaut.docs.function.aws.test.SampleRequestHandler[tags="clazz", languages="java,kotlin,groovy,python"]
 
 [.lang-typescript]
-NOTE: The AWS Lambda runtime creates the handler class itself, before an application context and the event loops that run TypeScript exist. So write the handler in Java, Kotlin or Groovy, and the beans it uses in TypeScript. `@MicronautLambdaTest` is not supported on a test written in TypeScript either, so write the test of the handler in one of those languages too.
+NOTE: The AWS Lambda runtime creates the handler class itself, before an application context and the event loops that run TypeScript exist. So write the handler in Java, Kotlin or Groovy, and the beans it uses in TypeScript. The test can be written in TypeScript.
 
 Example usage:
 
-snippet::io.micronaut.docs.function.aws.test.RequestHandlerTest[tags="clazz", languages="java,kotlin,groovy,python"]
+snippet::io.micronaut.docs.function.aws.test.RequestHandlerTest[tags="clazz"]
 
 The annotation supports the same options as `@MicronautTest`. Please note that regardless of whether or not you provide
 a custom builder, some Lambda-specific configuration will be set (e.g. eager initialization and active environments).

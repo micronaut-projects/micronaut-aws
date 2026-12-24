@@ -15,6 +15,7 @@ dependencies {
     testImplementation(mnTest.junit.jupiter.api)
     testImplementation(mnTest.micronaut.test.junit5)
     testImplementation(projects.micronautFunctionAws)
+    testImplementation(projects.micronautFunctionAwsTest)
     testImplementation(projects.micronautFunctionClientAwsV2)
     testImplementation(projects.micronautAwsSdkV1)
     testImplementation(libs.aws.java.sdk.s3)
