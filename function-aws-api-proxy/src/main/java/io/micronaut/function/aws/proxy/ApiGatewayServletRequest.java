@@ -555,6 +555,12 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
         return getBody().map(t -> conversionService.convertRequired(t, arg));
     }
 
+    @NonNull
+    @Override
+    public <B> Optional<B> getBody(ArgumentConversionContext<B> conversionContext) {
+        return getBody().flatMap(t -> conversionService.convert(t, conversionContext));
+    }
+
     /**
      *
      * @param contentType Content Type
@@ -1061,6 +1067,10 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
                 this.viewQueryParameters = view.viewQueryParameters;
                 // a copy, so that a change of the parameters of one view does not change the other
                 this.inheritedParameters = view.addedParameters();
+                this.viewConversionService = view.viewConversionService;
+                if (viewConversionService != null) {
+                    parameters().setConversionService(viewConversionService);
+                }
             }
         }
 
@@ -1156,9 +1166,18 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
 
         @Override
         public <B> Optional<B> getBody(Argument<B> arg) {
+            // as the request does, a body that cannot be converted is an error rather than no body
+            return getBody().map(t -> bodyConversionService().convertRequired(t, arg));
+        }
+
+        @Override
+        public <B> Optional<B> getBody(ArgumentConversionContext<B> conversionContext) {
+            return getBody().flatMap(t -> bodyConversionService().convert(t, conversionContext));
+        }
+
+        private ConversionService bodyConversionService() {
             ConversionService own = viewConversionService;
-            ConversionService converting = own != null ? own : conversionService;
-            return getBody().map(t -> converting.convertRequired(t, arg));
+            return own != null ? own : conversionService;
         }
 
         @Override
@@ -1214,11 +1233,7 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
 
         @Override
         public MutableHttpRequest<T> mutate() {
-            MutableView view = new MutableView(this);
-            if (viewConversionService != null) {
-                view.setConversionService(viewConversionService);
-            }
-            return view;
+            return new MutableView(this);
         }
 
         // the connection is the connection of the request, whatever the URI of the view
