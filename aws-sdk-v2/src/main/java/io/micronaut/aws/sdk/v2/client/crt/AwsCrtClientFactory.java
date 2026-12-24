@@ -15,6 +15,7 @@
  */
 package io.micronaut.aws.sdk.v2.client.crt;
 
+import io.micronaut.aws.AWSConfiguration;
 import io.micronaut.context.annotation.Bean;
 import io.micronaut.context.annotation.BootstrapContextCompatible;
 import io.micronaut.context.annotation.Factory;
@@ -85,7 +86,7 @@ class AwsCrtClientFactory {
      */
     @Bean(preDestroy = "close")
     @Singleton
-    @Retain
+    @Retain(invalidatedBy = AWSConfiguration.PREFIX + "." + AwsCrtClientConfiguration.PREFIX)
     public SdkAsyncHttpClient systemPropertySdkAsyncHttpClient(AwsCrtAsyncHttpClient.Builder awsCrtAsyncHttpClientBuilder) {
         return awsCrtAsyncHttpClientBuilder.build();
     }
@@ -111,7 +112,7 @@ class AwsCrtClientFactory {
      */
     @Bean(preDestroy = "close")
     @Singleton
-    @Retain
+    @Retain(invalidatedBy = AWSConfiguration.PREFIX + "." + AwsCrtClientConfiguration.PREFIX)
     public SdkHttpClient systemPropertySdkHttpClient(AwsCrtHttpClient.Builder awsCrtHttpClientBuilder) {
         return awsCrtHttpClientBuilder.build();
     }

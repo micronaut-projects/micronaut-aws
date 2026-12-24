@@ -9,7 +9,9 @@ import org.junit.jupiter.api.io.TempDir;
 import org.testcontainers.containers.localstack.LocalStackContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.utility.DockerImageName;
+import software.amazon.awssdk.auth.credentials.AwsCredentialsProviderChain;
 import software.amazon.awssdk.http.SdkHttpClient;
+import software.amazon.awssdk.http.async.SdkAsyncHttpClient;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.sqs.SqsClient;
 
@@ -209,6 +211,98 @@ class SqsClientReloadTest {
             client = null;
             released = null;
             httpClient = null;
+
+            ReloadTck.assertRetiredGenerationsCollected(harness);
+        }
+    }
+
+    @Test
+    void aChangeOfTheRegionAloneMakesTheClientAgain() throws Exception {
+        try (ReloadHarness harness = ReloadHarness.inDirectory(project)) {
+            harness.property("aws.region", "us-east-1");
+            harness.property("aws.access-key-id", "first");
+            harness.property("aws.secret-key", "secret");
+            harness.source("example.Probe", PROBE.formatted("first"));
+            harness.start();
+            SqsClient client = harness.context().getBean(SqsClient.class);
+            SdkHttpClient httpClient = harness.context().getBean(SdkHttpClient.class);
+            assertEquals(Region.US_EAST_1, client.serviceClientConfiguration().region());
+
+            // no class changed: the providers copied the region, which binding the configuration again in place does
+            // not reach
+            harness.resource("application.properties", properties("eu-west-1", "first"));
+            harness.reload();
+            assertEquals(2, harness.generation(), "a change under aws restarts the application");
+            SqsClient released = harness.context().getBean(SqsClient.class);
+            assertNotSame(client, released, "a change under aws releases the client");
+            assertEquals(Region.EU_WEST_1, released.serviceClientConfiguration().region());
+            ReloadTck.assertRetained(harness, httpClient);
+            client = null;
+            released = null;
+            httpClient = null;
+
+            ReloadTck.assertRetiredGenerationsCollected(harness);
+        }
+    }
+
+    @Test
+    void aChangeOfTheCredentialsAloneIsKeptByALaterChangeOfAClass() throws Exception {
+        try (ReloadHarness harness = ReloadHarness.inDirectory(project)) {
+            harness.property("aws.region", "us-east-1");
+            harness.property("aws.access-key-id", "first");
+            harness.property("aws.secret-key", "secret");
+            harness.source("example.Probe", PROBE.formatted("first"));
+            harness.start();
+            SqsClient client = harness.context().getBean(SqsClient.class);
+            assertEquals("first", accessKeyId(harness.context()));
+
+            harness.resource("application.properties", properties("us-east-1", "second"));
+            harness.reload();
+            assertEquals("second", accessKeyId(harness.context()));
+
+            // the restart for the class knows of no change under aws: it must not bring the old credentials back
+            harness.source("example.Probe", PROBE.formatted("second"));
+            harness.reload();
+            assertEquals("second", accessKeyId(harness.context()));
+            assertNotSame(client, harness.context().getBean(SqsClient.class));
+            client = null;
+
+            ReloadTck.assertRetiredGenerationsCollected(harness);
+        }
+    }
+
+    @Test
+    void theHttpClientsKeptByARestartAreReleasedByALaterChangeOfTheirConfiguration() throws Exception {
+        try (ReloadHarness harness = ReloadHarness.inDirectory(project)) {
+            harness.property("aws.region", "us-east-1");
+            harness.property("aws.access-key-id", "first");
+            harness.property("aws.secret-key", "secret");
+            harness.source("example.Probe", PROBE.formatted("first"));
+            harness.start();
+            SqsClient client = harness.context().getBean(SqsClient.class);
+            SdkHttpClient httpClient = harness.context().getBean(SdkHttpClient.class);
+            SdkAsyncHttpClient asyncHttpClient = harness.context().getBean(SdkAsyncHttpClient.class);
+
+            harness.source("example.Probe", PROBE.formatted("second"));
+            harness.reload();
+            assertEquals(2, harness.generation());
+            ReloadTck.assertRetained(harness, client);
+            ReloadTck.assertRetained(harness, httpClient);
+            ReloadTck.assertRetained(harness, asyncHttpClient);
+
+            // the second generation adopted the HTTP clients, and did not make them from their configuration
+            harness.resource("application.properties", properties("us-east-1", "first")
+                + "aws.apache-client.socket-timeout=15s\n"
+                + "aws.netty-client.read-timeout=15s\n");
+            harness.source("example.Probe", PROBE.formatted("third"));
+            harness.reload();
+            assertEquals(3, harness.generation());
+            assertNotSame(httpClient, harness.context().getBean(SdkHttpClient.class), "a change of its configuration releases the HTTP client");
+            assertNotSame(asyncHttpClient, harness.context().getBean(SdkAsyncHttpClient.class), "a change of its configuration releases the asynchronous HTTP client");
+            assertNotSame(client, harness.context().getBean(SqsClient.class));
+            client = null;
+            httpClient = null;
+            asyncHttpClient = null;
 
             ReloadTck.assertRetiredGenerationsCollected(harness);
         }
@@ -432,6 +526,16 @@ class SqsClientReloadTest {
 
             ReloadTck.assertRetiredGenerationsCollected(harness);
         }
+    }
+
+    private static String properties(String region, String accessKeyId) {
+        return "aws.region=" + region + '\n'
+            + "aws.access-key-id=" + accessKeyId + '\n'
+            + "aws.secret-key=secret\n";
+    }
+
+    private static String accessKeyId(ApplicationContext context) {
+        return context.getBean(AwsCredentialsProviderChain.class).resolveCredentials().accessKeyId();
     }
 
     private static List<String> generationHeader(SqsClient client) {

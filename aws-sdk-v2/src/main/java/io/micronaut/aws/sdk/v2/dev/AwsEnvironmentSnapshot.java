@@ -31,9 +31,10 @@ import org.jspecify.annotations.Nullable;
  * being retained across a restart.
  *
  * <p>The values are bound when the context binds this bean. Outside development mode, the environment providers
- * read them on every call instead; in development mode a change under {@code aws} releases the retained clients and
- * the providers they hold, through {@link io.micronaut.context.annotation.Retain#invalidatedBy()}, and the next
- * context binds the values again, so the providers never serve stale ones.</p>
+ * read them on every call instead; in development mode a change under {@code aws} restarts the application, see
+ * {@link DevelopmentAwsConfigurationWatch}, and releases the retained clients and the providers they hold, through
+ * {@link io.micronaut.context.annotation.Retain#invalidatedBy()}: the next context binds the values again, so the
+ * providers never serve stale ones.</p>
  *
  * @author graemerocher
  * @since 5.2.0

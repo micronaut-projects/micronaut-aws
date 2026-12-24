@@ -15,6 +15,7 @@
  */
 package io.micronaut.aws.sdk.v2.client.urlConnection;
 
+import io.micronaut.aws.AWSConfiguration;
 import io.micronaut.context.annotation.Bean;
 import io.micronaut.context.annotation.BootstrapContextCompatible;
 import io.micronaut.context.annotation.Factory;
@@ -46,7 +47,7 @@ public class UrlConnectionClientFactory {
     @Bean(preDestroy = "close")
     @Singleton
     @Requires(missingBeans = SdkHttpClient.class)
-    @Retain
+    @Retain(invalidatedBy = AWSConfiguration.PREFIX + "." + UrlConnectionClientConfiguration.PREFIX)
     public SdkHttpClient urlConnectionClient(UrlConnectionClientConfiguration configuration) {
         return doCreateClient(configuration);
     }
@@ -61,7 +62,7 @@ public class UrlConnectionClientFactory {
     @Bean(preDestroy = "close")
     @Singleton
     @Requires(property = HTTP_SERVICE_IMPL, value = URL_CONNECTION_SDK_HTTP_SERVICE)
-    @Retain
+    @Retain(invalidatedBy = AWSConfiguration.PREFIX + "." + UrlConnectionClientConfiguration.PREFIX)
     public SdkHttpClient systemPropertyClient(UrlConnectionClientConfiguration configuration) {
         return doCreateClient(configuration);
     }
