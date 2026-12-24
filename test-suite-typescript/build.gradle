@@ -1,0 +1,42 @@
+plugins {
+    id "io.micronaut.build.internal.aws-tests"
+    id "io.micronaut.build.internal.typescript"
+}
+
+dependencies {
+    // The Java handler in src/test/java is processed by javac
+    testAnnotationProcessor(platform(mn.micronaut.core.bom))
+    testAnnotationProcessor(mn.micronaut.inject.java)
+    // The annotation processors of the TypeScript sources
+    typescriptCompiler(mnValidation.micronaut.validation.processor)
+
+    testImplementation(platform(mn.micronaut.core.bom))
+    testImplementation("io.micronaut:micronaut-context-typescript")
+    testImplementation(mnTest.junit.jupiter.api)
+    testImplementation(mnTest.micronaut.test.junit5)
+    testImplementation(projects.micronautFunctionAws)
+    testImplementation(projects.micronautFunctionClientAwsV2)
+    testImplementation(projects.micronautAwsSdkV1)
+    testImplementation(libs.aws.java.sdk.s3)
+    testImplementation(projects.micronautAwsSdkV2)
+    testImplementation(projects.micronautAwsUa)
+    testImplementation(libs.awssdk.s3)
+    testImplementation(libs.awssdk.rekognition)
+    testImplementation(libs.awssdk.lambda)
+    testImplementation(projects.micronautAwsAlexa)
+    testImplementation(mn.micronaut.http.client)
+    testImplementation(mn.micronaut.http.server.netty)
+    testImplementation(mn.micronaut.jackson.databind)
+    testImplementation(mnValidation.micronaut.validation)
+    testRuntimeOnly(mnTest.junit.jupiter.engine)
+    testRuntimeOnly(libs.awssdk.url.connection.client)
+    testRuntimeOnly(libs.jcl.over.slf4j)
+    testRuntimeOnly(mnLogging.logback.classic)
+    testRuntimeOnly(mn.snakeyaml)
+}
+
+tasks.withType(Test).configureEach {
+    systemProperty "aws.accessKeyId", "XXX"
+    systemProperty "aws.secretKey", "YYY"
+    systemProperty "aws.region", "us-east-1"
+}

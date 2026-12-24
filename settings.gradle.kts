@@ -10,7 +10,7 @@ pluginManagement {
 }
 
 plugins {
-    id("io.micronaut.build.shared.settings") version "8.2.10"
+    id("io.micronaut.build.shared.settings") version "8.4.0"
 }
 
 dependencyResolutionManagement {
@@ -72,6 +72,7 @@ include("test-suite-http-server-tck-function-aws-api-gateway-proxy-payloadv2")
 include("test-suite-http-server-tck-function-aws-api-proxy-test")
 include("test-suite-kotlin")
 include("test-suite-python")
+include("test-suite-typescript")
 include("test-suite-function-client-aws-kotlin")
 include("test-suite-s3")
 
@@ -87,4 +88,6 @@ configure<io.micronaut.build.MicronautBuildSettingsExtension> {
     importMicronautCatalog("micronaut-security")
     importMicronautCatalog("micronaut-views")
     importMicronautCatalog("micronaut-validation")
+    // until Micronaut Core 5.4.0 is released
+    requiresDevelopmentVersion("micronaut-core", "claude/typescript-spike-tsc-api")
 }
