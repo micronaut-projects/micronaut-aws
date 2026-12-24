@@ -22,6 +22,7 @@ import io.micronaut.context.annotation.Factory;
 import io.micronaut.context.annotation.Replaces;
 import io.micronaut.context.env.DevelopmentActive;
 import io.micronaut.core.annotation.Internal;
+import io.micronaut.core.annotation.Order;
 import jakarta.inject.Singleton;
 import software.amazon.awssdk.auth.credentials.AwsCredentialsProviderChain;
 import software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider;
@@ -35,6 +36,9 @@ import software.amazon.awssdk.regions.providers.DefaultAwsRegionProviderChain;
  * environment. A chain holding the environment is bound to its context, and the context refuses to retain any client
  * built on it, so that without this every AWS SDK client would be made again on each restart.
  *
+ * <p>A chain with which the application replaces the one of the production factory is used in development mode too, see
+ * {@link #AFTER_REPLACEMENT}.</p>
+ *
  * @author graemerocher
  * @since 5.2.0
  */
@@ -45,12 +49,20 @@ import software.amazon.awssdk.regions.providers.DefaultAwsRegionProviderChain;
 final class DevelopmentCredentialsAndRegionFactory {
 
     /**
+     * The order of the chains, right after the default one: a replacement of the chain of the production factory by the
+     * application does not replace the one here, which would be ambiguous with it, so that it comes first. The other
+     * chains an application may have, secondary or of a lower precedence than the production ones, still come after.
+     */
+    private static final int AFTER_REPLACEMENT = 1;
+
+    /**
      * @param environment The {@code aws} configuration copied from the environment
      * @return A chain that resolves the credentials from the copied configuration first, then from
      * {@link DefaultCredentialsProvider}
      */
     @Bean(preDestroy = "close")
     @Singleton
+    @Order(AFTER_REPLACEMENT)
     @Replaces(bean = AwsCredentialsProviderChain.class, factory = CredentialsAndRegionFactory.class)
     AwsCredentialsProviderChain awsCredentialsProvider(AwsEnvironmentSnapshot environment) {
         // DefaultCredentialsProvider.create() returns a JVM-wide singleton, which closing this chain would close for
@@ -67,6 +79,7 @@ final class DevelopmentCredentialsAndRegionFactory {
      * {@link DefaultAwsRegionProviderChain}
      */
     @Singleton
+    @Order(AFTER_REPLACEMENT)
     @Replaces(bean = AwsRegionProviderChain.class, factory = CredentialsAndRegionFactory.class)
     AwsRegionProviderChain awsRegionProvider(AwsEnvironmentSnapshot environment) {
         return new AwsRegionProviderChain(

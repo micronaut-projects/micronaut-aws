@@ -8,14 +8,21 @@ import io.micronaut.aws.sdk.v2.S3ClientBuilderListener
 import io.micronaut.context.ApplicationContext
 import io.micronaut.context.BeanLocator
 import io.micronaut.context.BeanRegistration
+import io.micronaut.context.annotation.Bean
+import io.micronaut.context.annotation.Factory
+import io.micronaut.context.annotation.Replaces
+import io.micronaut.context.annotation.Requires
+import io.micronaut.context.annotation.Secondary
 import io.micronaut.context.env.DevelopmentMode
 import io.micronaut.context.reload.BeanRetentionPolicy
 import io.micronaut.context.reload.ClassChange
 import io.micronaut.context.reload.ClassChangeEvent
 import io.micronaut.context.reload.ReloadStrategy
+import io.micronaut.core.annotation.Order
 import io.micronaut.core.value.PropertyResolver
 import io.micronaut.inject.BeanDefinition
 import io.micronaut.inject.BeanIdentifier
+import jakarta.inject.Singleton
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials
 import software.amazon.awssdk.auth.credentials.AwsCredentialsProviderChain
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider
@@ -25,6 +32,7 @@ import software.amazon.awssdk.core.interceptor.ExecutionInterceptor
 import software.amazon.awssdk.core.retry.RetryPolicy
 import software.amazon.awssdk.metrics.MetricPublisher
 import software.amazon.awssdk.regions.Region
+import software.amazon.awssdk.regions.providers.AwsRegionProvider
 import software.amazon.awssdk.regions.providers.AwsRegionProviderChain
 import software.amazon.awssdk.retries.api.RetryStrategy
 import software.amazon.awssdk.services.s3.S3Client
@@ -69,6 +77,49 @@ class DevelopmentCredentialsAndRegionSpec extends Specification {
 
         cleanup:
         context.close()
+    }
+
+    @Unroll
+    void "the application's replacements of the production chains are used with development mode #developmentMode"() {
+        given:
+        ApplicationContext context = ApplicationContext.run(
+            (DevelopmentMode.PROPERTY): developmentMode,
+            'spec.name': 'DevelopmentCredentialsAndRegionSpec.replacements',
+            'aws.region': 'us-east-1',
+            'aws.access-key-id': 'id',
+            'aws.secret-key': 'secret')
+
+        expect:
+        context.getBean(AwsRegionProviderChain).region == Region.AP_SOUTH_1
+        context.getBean(AwsCredentialsProviderChain).resolveCredentials().accessKeyId() == 'application'
+        context.getBean(SqsClient).serviceClientConfiguration().region() == Region.AP_SOUTH_1
+
+        cleanup:
+        context.close()
+
+        where:
+        developmentMode << ['true', 'false']
+    }
+
+    @Unroll
+    void "#kind chains of the application stay behind those of the module with development mode #developmentMode"() {
+        given:
+        ApplicationContext context = ApplicationContext.run(
+            (DevelopmentMode.PROPERTY): developmentMode,
+            'spec.name': "DevelopmentCredentialsAndRegionSpec.$kind".toString(),
+            'aws.region': 'us-east-1',
+            'aws.access-key-id': 'id',
+            'aws.secret-key': 'secret')
+
+        expect:
+        context.getBean(AwsRegionProviderChain).region == Region.US_EAST_1
+        context.getBean(AwsCredentialsProviderChain).resolveCredentials().accessKeyId() == 'id'
+
+        cleanup:
+        context.close()
+
+        where:
+        [kind, developmentMode] << [['secondary', 'ordered'], ['true', 'false']].combinations()
     }
 
     @Unroll
@@ -296,6 +347,69 @@ class DevelopmentCredentialsAndRegionSpec extends Specification {
     private static BeanRegistration<?> registration(ApplicationContext context, Object bean) {
         BeanDefinition definition = context.getBeanDefinition(AwsRegionProviderChain)
         return BeanRegistration.of(context, BeanIdentifier.of('test'), definition, bean)
+    }
+
+    /**
+     * Replaces the chains of the production factory, as an application written before development mode does.
+     */
+    @Factory
+    @Requires(property = 'spec.name', value = 'DevelopmentCredentialsAndRegionSpec.replacements')
+    static class ApplicationChains {
+
+        @Bean(preDestroy = 'close')
+        @Singleton
+        @Replaces(bean = AwsCredentialsProviderChain, factory = CredentialsAndRegionFactory)
+        AwsCredentialsProviderChain credentials() {
+            AwsCredentialsProviderChain.of(StaticCredentialsProvider.create(AwsBasicCredentials.create('application', 'secret')))
+        }
+
+        @Singleton
+        @Replaces(bean = AwsRegionProviderChain, factory = CredentialsAndRegionFactory)
+        AwsRegionProviderChain region() {
+            new AwsRegionProviderChain({ -> Region.AP_SOUTH_1 } as AwsRegionProvider)
+        }
+    }
+
+    /**
+     * Chains of the application beside those of the production factory, which it does not replace.
+     */
+    @Factory
+    @Requires(property = 'spec.name', value = 'DevelopmentCredentialsAndRegionSpec.secondary')
+    static class SecondaryChains {
+
+        @Bean(preDestroy = 'close')
+        @Singleton
+        @Secondary
+        AwsCredentialsProviderChain credentials() {
+            AwsCredentialsProviderChain.of(StaticCredentialsProvider.create(AwsBasicCredentials.create('fallback', 'secret')))
+        }
+
+        @Singleton
+        @Secondary
+        AwsRegionProviderChain region() {
+            new AwsRegionProviderChain({ -> Region.AP_SOUTH_1 } as AwsRegionProvider)
+        }
+    }
+
+    /**
+     * Chains of the application of a lower precedence than those of the production factory.
+     */
+    @Factory
+    @Requires(property = 'spec.name', value = 'DevelopmentCredentialsAndRegionSpec.ordered')
+    static class OrderedChains {
+
+        @Bean(preDestroy = 'close')
+        @Singleton
+        @Order(100)
+        AwsCredentialsProviderChain credentials() {
+            AwsCredentialsProviderChain.of(StaticCredentialsProvider.create(AwsBasicCredentials.create('fallback', 'secret')))
+        }
+
+        @Singleton
+        @Order(100)
+        AwsRegionProviderChain region() {
+            new AwsRegionProviderChain({ -> Region.AP_SOUTH_1 } as AwsRegionProvider)
+        }
     }
 
     /**
