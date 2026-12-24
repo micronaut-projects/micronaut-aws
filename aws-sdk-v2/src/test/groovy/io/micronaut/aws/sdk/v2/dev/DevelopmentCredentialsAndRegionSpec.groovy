@@ -14,6 +14,7 @@ import io.micronaut.context.annotation.Replaces
 import io.micronaut.context.annotation.Requires
 import io.micronaut.context.annotation.Secondary
 import io.micronaut.context.env.DevelopmentMode
+import io.micronaut.context.env.Environment
 import io.micronaut.context.reload.BeanRetentionPolicy
 import io.micronaut.context.reload.ClassChange
 import io.micronaut.context.reload.ClassChangeEvent
@@ -80,25 +81,28 @@ class DevelopmentCredentialsAndRegionSpec extends Specification {
     }
 
     @Unroll
-    void "the application's replacements of the production chains are used with development mode #developmentMode"() {
+    void "the application's #kind of the production chains are used with development mode #developmentMode"() {
         given:
         ApplicationContext context = ApplicationContext.run(
             (DevelopmentMode.PROPERTY): developmentMode,
-            'spec.name': 'DevelopmentCredentialsAndRegionSpec.replacements',
+            'spec.name': "DevelopmentCredentialsAndRegionSpec.$kind".toString(),
             'aws.region': 'us-east-1',
             'aws.access-key-id': 'id',
             'aws.secret-key': 'secret')
 
         expect:
         context.getBean(AwsRegionProviderChain).region == Region.AP_SOUTH_1
-        context.getBean(AwsCredentialsProviderChain).resolveCredentials().accessKeyId() == 'application'
+        context.getBean(AwsCredentialsProviderChain).resolveCredentials().accessKeyId() == accessKeyId
         context.getBean(SqsClient).serviceClientConfiguration().region() == Region.AP_SOUTH_1
 
         cleanup:
         context.close()
 
         where:
-        developmentMode << ['true', 'false']
+        [[kind, accessKeyId], developmentMode] << [
+            [['replacements', 'application'], ['extension', 'application'], ['partial extension', 'id']],
+            ['true', 'false']
+        ].combinations()
     }
 
     @Unroll
@@ -366,6 +370,43 @@ class DevelopmentCredentialsAndRegionSpec extends Specification {
         @Singleton
         @Replaces(bean = AwsRegionProviderChain, factory = CredentialsAndRegionFactory)
         AwsRegionProviderChain region() {
+            new AwsRegionProviderChain({ -> Region.AP_SOUTH_1 } as AwsRegionProvider)
+        }
+    }
+
+    /**
+     * Replaces the production factory with one that extends it and overrides its chains.
+     */
+    @Factory
+    @Replaces(factory = CredentialsAndRegionFactory)
+    @Requires(property = 'spec.name', value = 'DevelopmentCredentialsAndRegionSpec.extension')
+    static class ExtendingFactory extends CredentialsAndRegionFactory {
+
+        @Override
+        @Bean(preDestroy = 'close')
+        @Singleton
+        AwsCredentialsProviderChain awsCredentialsProvider(Environment environment) {
+            AwsCredentialsProviderChain.of(StaticCredentialsProvider.create(AwsBasicCredentials.create('application', 'secret')))
+        }
+
+        @Override
+        @Singleton
+        AwsRegionProviderChain awsRegionProvider(Environment environment) {
+            new AwsRegionProviderChain({ -> Region.AP_SOUTH_1 } as AwsRegionProvider)
+        }
+    }
+
+    /**
+     * Replaces the production factory with one that extends it and overrides the chain of the region alone.
+     */
+    @Factory
+    @Replaces(factory = CredentialsAndRegionFactory)
+    @Requires(property = 'spec.name', value = 'DevelopmentCredentialsAndRegionSpec.partial extension')
+    static class PartlyExtendingFactory extends CredentialsAndRegionFactory {
+
+        @Override
+        @Singleton
+        AwsRegionProviderChain awsRegionProvider(Environment environment) {
             new AwsRegionProviderChain({ -> Region.AP_SOUTH_1 } as AwsRegionProvider)
         }
     }
