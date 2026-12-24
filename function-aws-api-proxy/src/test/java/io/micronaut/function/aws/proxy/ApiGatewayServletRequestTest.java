@@ -5,6 +5,7 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayV2HTTPEvent;
 import com.amazonaws.services.lambda.runtime.events.ApplicationLoadBalancerRequestEvent;
 import io.micronaut.core.convert.ConversionService;
 import io.micronaut.core.convert.MutableConversionService;
+import io.micronaut.core.convert.exceptions.ConversionErrorException;
 import io.micronaut.core.type.Argument;
 import io.micronaut.function.aws.proxy.alb.ApplicationLoadBalancerServletRequest;
 import io.micronaut.function.aws.proxy.payload1.ApiGatewayProxyServletRequest;
@@ -360,6 +361,29 @@ class ApiGatewayServletRequestTest {
         assertEquals("5", other.getParameters().get("b"));
         assertNull(other.getParameters().get("added"));
         assertNull(other.getParameters().get("later"));
+    }
+
+    @Test
+    void theConversionServiceSetOnAViewConvertsItsBodyToo() {
+        APIGatewayV2HTTPEventServletRequest<Object> request = request("GET", "/items", Map.of("a", "9"));
+        MutableConversionService custom = MutableConversionService.create();
+        custom.addConverter(String.class, Wrapped.class, Wrapped::new);
+        Argument<Wrapped> type = Argument.of(Wrapped.class);
+
+        MutableHttpRequest<Object> view = request.mutate();
+        view.setConversionService(custom);
+        view.body("text");
+        assertEquals(new Wrapped("text"), view.getBody(type).orElseThrow());
+
+        // and a view made of it converts its body and parameters as it does
+        MutableHttpRequest<?> nested = view.mutate();
+        assertEquals(new Wrapped("text"), nested.getBody(type).orElseThrow());
+        assertEquals(new Wrapped("9"), nested.getParameters().get("a", Wrapped.class).orElseThrow());
+
+        // while the request, and another view of it, keep the conversion service of the request
+        MutableHttpRequest<Object> other = request.mutate();
+        other.body("text");
+        assertThrows(ConversionErrorException.class, () -> other.getBody(type));
     }
 
     @Test
