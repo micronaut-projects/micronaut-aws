@@ -12,6 +12,7 @@ import io.micronaut.http.HttpRequest;
 import io.micronaut.http.MediaType;
 import io.micronaut.http.MutableHttpRequest;
 import io.micronaut.http.MutableHttpResponse;
+import io.micronaut.http.annotation.Body;
 import io.micronaut.http.annotation.Controller;
 import io.micronaut.http.annotation.Filter;
 import io.micronaut.http.annotation.Post;
@@ -63,6 +64,33 @@ class APIGatewayV2HTTPEventRequestChangesTest {
         assertEquals("first,second", response.getHeaders().get(VIEW));
         // the route sees the second view the filter continued with
         assertEquals("query|first,second", response.getBody());
+    }
+
+    @Test
+    void theBodyOfARequestAFilterContinuedWithAViewOfIsTheBodyBoundForTheRoute() {
+        // without a Content-Length header, and with a header only changed in the view
+        APIGatewayV2HTTPResponse response = handle(event("/changes/header", "q=value", MediaType.TEXT_PLAIN, "hello"));
+        assertEquals(200, response.getStatusCode());
+        assertEquals("1|hello|hello", response.getBody());
+    }
+
+    @Test
+    void theFormOfARequestAFilterContinuedWithAViewOfHasNoQueryParameters() {
+        APIGatewayV2HTTPResponse response = handle(event("/changes/header/form", "q=value", MediaType.APPLICATION_FORM_URLENCODED, "x=hello"));
+        assertEquals(200, response.getStatusCode());
+        assertEquals("1|{x=hello}|{x=hello}", response.getBody());
+    }
+
+    @Test
+    void theBodyBoundForTheRouteDoesNotReplaceTheBodyAFilterSetInAView() {
+        APIGatewayV2HTTPEvent event = event("/changes/body", "q=value", MediaType.TEXT_PLAIN, "hello");
+        event.setHeaders(Map.of(HttpHeaders.CONTENT_TYPE, MediaType.TEXT_PLAIN, HttpHeaders.CONTENT_LENGTH, "5"));
+        APIGatewayV2HTTPResponse response = handle(event);
+        assertEquals(200, response.getStatusCode());
+        // the route is bound with the body of the view
+        assertEquals("changed|changed", response.getBody());
+        // and the request the view was made of keeps its own
+        assertEquals("hello", response.getHeaders().get(VIEW));
     }
 
     private static APIGatewayV2HTTPEvent event(String path, String query, String contentType, String body) {
@@ -135,6 +163,25 @@ class APIGatewayV2HTTPEventRequestChangesTest {
     }
 
     @Requires(property = "spec.name", value = SPEC_NAME)
+    @Filter("/changes/header/**")
+    static class HeaderFilter implements HttpServerFilter {
+        @Override
+        public Publisher<MutableHttpResponse<?>> doFilter(HttpRequest<?> request, ServerFilterChain chain) {
+            return chain.proceed(request.mutate().header("X-Example", "1"));
+        }
+    }
+
+    @Requires(property = "spec.name", value = SPEC_NAME)
+    @Filter("/changes/body")
+    static class BodyFilter implements HttpServerFilter {
+        @Override
+        public Publisher<MutableHttpResponse<?>> doFilter(HttpRequest<?> request, ServerFilterChain chain) {
+            return Publishers.map(chain.proceed(request.mutate().body("changed")),
+                response -> response.header(VIEW, request.getBody(String.class).orElse("none")));
+        }
+    }
+
+    @Requires(property = "spec.name", value = SPEC_NAME)
     @Controller("/changes")
     static class ChangesController {
 
@@ -151,6 +198,21 @@ class APIGatewayV2HTTPEventRequestChangesTest {
         @Post(value = "/twice", consumes = MediaType.ALL)
         String twice(HttpRequest<?> request) {
             return request.getParameters().get("q") + "|" + String.join(",", request.getParameters().getAll("added"));
+        }
+
+        @Post(value = "/header", consumes = MediaType.TEXT_PLAIN)
+        String header(@Body String body, HttpRequest<?> request) {
+            return request.getHeaders().get("X-Example") + "|" + body + "|" + request.getBody(String.class).orElse(null);
+        }
+
+        @Post(value = "/header/form", consumes = MediaType.APPLICATION_FORM_URLENCODED)
+        String headerForm(@Body Map<String, Object> body, HttpRequest<?> request) {
+            return request.getHeaders().get("X-Example") + "|" + body + "|" + request.getBody().orElse(null);
+        }
+
+        @Post(value = "/body", consumes = MediaType.ALL)
+        String body(@Body String body, HttpRequest<?> request) {
+            return body + "|" + request.getBody(String.class).orElse(null);
         }
     }
 }

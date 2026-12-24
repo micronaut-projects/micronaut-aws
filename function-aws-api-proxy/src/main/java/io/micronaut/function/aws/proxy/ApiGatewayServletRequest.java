@@ -1027,7 +1027,7 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
      * body are those of the request until the body of the view is set, even to {@code null}.
      */
     final class MutableView implements MutableHttpRequest<T>, ServerHttpRequest<T>, FormCapableHttpRequest<T>,
-        DirectByteBodyAccess, AsyncRequestBodySource {
+        DirectByteBodyAccess, AsyncRequestBodySource, ParsedBodyHolder<T> {
 
         private @Nullable URI viewUri;
         private @Nullable Object viewBody;
@@ -1119,6 +1119,15 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
             this.viewBody = body;
             this.viewBodySet = true;
             return (MutableHttpRequest<B>) this;
+        }
+
+        @Override
+        public void setParsedBody(T body) {
+            // the body decoded for the route from the bytes of the request, which are not the body of the view once a
+            // filter set or cleared it
+            if (!viewBodySet) {
+                ApiGatewayServletRequest.this.setParsedBody(body);
+            }
         }
 
         @Override
