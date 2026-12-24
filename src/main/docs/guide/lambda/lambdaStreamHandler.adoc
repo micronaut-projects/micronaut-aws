@@ -15,13 +15,18 @@ For example, you can have a `@FunctionBean` which logs the input event.
 
 snippet::io.micronaut.docs.function.aws.EventLogger[tags="clazz"]
 
+[.multi-language-text.lang-scala]
+--
+NOTE: Micronaut Scala 1.0.0-M3 cannot compile classes annotated with `@FunctionBean`, so this example has no Scala version yet.
+--
+
 A single project can define multiple functions, however only a single function should be configured for execution by the application.
 
 By default, it is resolved via the property `micronaut.function.name`. If not present, the function name present in the Lambda Context, the name of the function on the AWS Console, is used.
 
 Alternatively, you can write a custom Handler which extends api:function.aws.MicronautRequestStreamHandler[] and overrides `MicronautRequestStreamHandler::resolveFunctionName(Environment)`
 
-snippet::io.micronaut.docs.function.aws.Handler[tags="clazz", languages="java,kotlin,groovy"]
+snippet::io.micronaut.docs.function.aws.Handler[tags="clazz", languages="java,kotlin,groovy,scala"]
 
 [.lang-python]
 NOTE: The AWS Lambda runtime instantiates the handler class before any Micronaut application context (and with it the Python runtime) exists, so the handler configured in AWS Lambda is a Java, Kotlin or Groovy class. The `@FunctionBean` it resolves, such as the `EventLogger` above, can be written in Python: keep the default handler and set the `micronaut.function.name` property, or use the Java `Handler` shown here.
