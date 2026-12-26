@@ -18,6 +18,7 @@ package io.micronaut.function.aws.proxy.alb;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
 import com.amazonaws.services.lambda.runtime.events.ApplicationLoadBalancerResponseEvent;
 import io.micronaut.core.annotation.Internal;
+import io.micronaut.core.convert.ArgumentConversionContext;
 import io.micronaut.core.convert.ConversionService;
 import io.micronaut.core.convert.value.MutableConvertibleValues;
 import io.micronaut.core.convert.value.MutableConvertibleValuesMap;
@@ -76,6 +77,17 @@ public class ApplicationLoadBalancerResponseEventAdapter<T> implements MutableHt
             return (Optional<T>) Optional.ofNullable(Base64.getDecoder().decode(event.getBody()));
         }
         return (Optional<T>) Optional.ofNullable(event.getBody());
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public <B> Optional<B> getBody(ArgumentConversionContext<B> conversionContext) {
+        Optional<T> body = getBody();
+        if (conversionContext.getArgument().getType() == String.class && body.orElse(null) instanceof byte[] bytes) {
+            // the text of a base64 encoded body, rather than the elements of its bytes
+            return Optional.of((B) new String(bytes, getCharacterEncoding()));
+        }
+        return body.flatMap(b -> conversionService.convert(b, conversionContext));
     }
 
     @Override

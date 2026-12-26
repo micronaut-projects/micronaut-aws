@@ -12,7 +12,10 @@ import io.micronaut.core.convert.ConversionService;
 import io.micronaut.core.type.Argument;
 import io.micronaut.function.aws.MicronautLambdaContext;
 import io.micronaut.http.HttpRequest;
+import io.micronaut.http.MutableHttpRequest;
+import io.micronaut.http.MediaType;
 import io.micronaut.http.HttpResponse;
+import io.micronaut.http.HttpResponseWrapper;
 import io.micronaut.http.client.exceptions.HttpClientResponseException;
 import io.micronaut.http.tck.ServerUnderTest;
 import io.micronaut.json.JsonMapper;
@@ -32,7 +35,7 @@ public class GatewayLambdaServerUnderTest implements ServerUnderTest {
     private final ApplicationContext ctx;
 
     public GatewayLambdaServerUnderTest(Map<String, Object> properties) {
-        properties.put("micronaut.server.context-path", "/");
+        properties.putIfAbsent("micronaut.server.context-path", "/");
         properties.put("endpoints.health.service-ready-indicator-enabled", StringUtils.FALSE);
         properties.put("micronaut.function.aws.proxy.test.enabled", StringUtils.FALSE);
         ctx = ApplicationContext
@@ -47,10 +50,24 @@ public class GatewayLambdaServerUnderTest implements ServerUnderTest {
 
     @Override
     public <I, O> HttpResponse<O> exchange(HttpRequest<I> request, Argument<O> bodyType) {
+        if (request.getBody().isPresent() && request.getContentType().isEmpty() && request instanceof MutableHttpRequest<?> mutable) {
+            // a body without a content type is sent as JSON, like the HTTP client sends it
+            mutable.contentType(MediaType.APPLICATION_JSON_TYPE);
+        }
         APIGatewayProxyRequestEvent requestEvent = APIGatewayProxyRequestEventFactory.create(request, ctx.getBean(JsonMapper.class));
         APIGatewayProxyResponseEvent responseEvent = function.handleRequest(requestEvent, lambdaContext);
         HttpResponse<O> response = new ApiGatewayProxyResponseEventAdapter<>(responseEvent, function.getApplicationContext().getBean(ConversionService.class));
 
+        if (bodyType != null && bodyType.getType() == String.class && response.getBody().orElse(null) instanceof byte[]) {
+            // the text of a base64 encoded body, as the HTTP client reads it
+            HttpResponse<O> adapter = response;
+            response = new HttpResponseWrapper<>(adapter) {
+                @Override
+                public Optional<O> getBody() {
+                    return adapter.getBody(bodyType);
+                }
+            };
+        }
         if (LOG.isDebugEnabled()) {
             LOG.debug("Response status: {}", response.getStatus());
         }

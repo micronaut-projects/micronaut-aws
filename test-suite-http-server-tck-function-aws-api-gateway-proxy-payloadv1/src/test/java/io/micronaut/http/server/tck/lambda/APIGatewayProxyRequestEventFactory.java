@@ -27,6 +27,7 @@ import io.micronaut.json.JsonMapper;
 import io.netty.handler.codec.http.cookie.ClientCookieEncoder;
 
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -104,12 +105,28 @@ public final class APIGatewayProxyRequestEventFactory {
             }
 
             @Override
+            public ProxyRequestContext getRequestContext() {
+                // the test client, on the same host
+                return new ProxyRequestContext()
+                    .withIdentity(new RequestIdentity().withSourceIp("127.0.0.1"));
+            }
+
+            @Override
             public String getHttpMethod() {
                 return request.getMethodName();
             }
 
             @Override
+            public Boolean getIsBase64Encoded() {
+                // bytes are sent as they are, whatever the charset of the request
+                return request.getBody().orElse(null) instanceof byte[];
+            }
+
+            @Override
             public String getBody() {
+                if (request.getBody().orElse(null) instanceof byte[] bytes) {
+                    return Base64.getEncoder().encodeToString(bytes);
+                }
                 return request.getBody()
                     .flatMap(b -> BodyUtils.bodyAsString(jsonMapper,
                         () -> request.getContentType().orElse(null),

@@ -18,6 +18,7 @@ package io.micronaut.function.aws.proxy.payload1;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
 import io.micronaut.core.annotation.Internal;
+import org.jspecify.annotations.Nullable;
 import io.micronaut.core.convert.ConversionService;
 import io.micronaut.core.util.StringUtils;
 import io.micronaut.function.aws.proxy.ApiGatewayServletRequest;
@@ -64,6 +65,17 @@ public final class ApiGatewayProxyServletRequest<B> extends ApiGatewayServletReq
             bodyBuilder
         );
         this.response = response;
+    }
+
+    @Override
+    protected @Nullable String getSourceIp() {
+        APIGatewayProxyRequestEvent.ProxyRequestContext context = requestEvent.getRequestContext();
+        return context == null || context.getIdentity() == null ? null : context.getIdentity().getSourceIp();
+    }
+
+    @Override
+    protected @Nullable String getNativeMethodName() {
+        return requestEvent.getHttpMethod();
     }
 
     @Override
