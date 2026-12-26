@@ -17,6 +17,7 @@ package io.micronaut.function.aws.proxy.payload1;
 
 import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
 import io.micronaut.core.annotation.Internal;
+import io.micronaut.function.aws.proxy.ApiGatewayServletRequest;
 import io.micronaut.core.convert.ArgumentConversionContext;
 import io.micronaut.core.type.Argument;
 import io.micronaut.http.HttpRequest;
@@ -47,7 +48,8 @@ public class APIGatewayProxyResponseEventBinder implements TypedRequestArgumentB
         ArgumentConversionContext<APIGatewayProxyResponseEvent> context,
         HttpRequest<?> source
     ) {
-        if (source instanceof ApiGatewayProxyServletRequest<?> req) {
+        // the request, or the request a filter continued with a mutable view of
+        if (ApiGatewayServletRequest.unwrap(source) instanceof ApiGatewayProxyServletRequest<?> req) {
             return () -> Optional.of(req.getResponse().getNativeResponse());
         }
         return BindingResult.UNSATISFIED;

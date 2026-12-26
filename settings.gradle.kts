@@ -13,16 +13,6 @@ plugins {
     id("io.micronaut.build.shared.settings") version "8.4.0"
 }
 
-dependencyResolutionManagement {
-    repositories {
-        maven {
-            name = providers.gradleProperty("mavenCentralMirrorName").get()
-            url = uri(providers.gradleProperty("mavenCentralMirrorUrl").get())
-        }
-        mavenCentral()
-    }
-}
-
 enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
 
 rootProject.name = "aws-parent"
@@ -57,6 +47,7 @@ include("test-suite-function-client-aws")
 include("test-suite")
 include("test-suite-utils")
 include("test-suite-aws-sdk-v2")
+include("test-suite-dev-reload")
 include("test-suite-graal")
 include("test-suite-graal-logging")
 include("test-suite-groovy")

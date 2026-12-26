@@ -15,9 +15,11 @@
  */
 package io.micronaut.aws.sdk.v2.client.netty;
 
+import io.micronaut.aws.AWSConfiguration;
 import io.micronaut.context.annotation.Bean;
 import io.micronaut.context.annotation.BootstrapContextCompatible;
 import io.micronaut.context.annotation.Factory;
+import io.micronaut.context.annotation.Retain;
 import io.micronaut.context.annotation.Requires;
 import software.amazon.awssdk.http.async.SdkAsyncHttpClient;
 
@@ -42,6 +44,7 @@ public class NettyClientFactory {
      */
     @Bean(preDestroy = "close")
     @Singleton
+    @Retain(invalidatedBy = AWSConfiguration.PREFIX + "." + NettyClientConfiguration.PREFIX)
     public SdkAsyncHttpClient nettyClient(NettyClientConfiguration configuration) {
         return doCreateClient(configuration);
     }
@@ -53,6 +56,7 @@ public class NettyClientFactory {
     @Bean(preDestroy = "close")
     @Singleton
     @Requires(property = ASYNC_SERVICE_IMPL, value = NETTY_SDK_ASYNC_HTTP_SERVICE)
+    @Retain(invalidatedBy = AWSConfiguration.PREFIX + "." + NettyClientConfiguration.PREFIX)
     public SdkAsyncHttpClient systemPropertyClient(NettyClientConfiguration configuration) {
         return doCreateClient(configuration);
     }

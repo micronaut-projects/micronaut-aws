@@ -20,11 +20,20 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayV2HTTPResponse;
 import io.micronaut.context.ApplicationContext;
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.convert.ConversionService;
+import io.micronaut.core.util.SupplierUtil;
+import io.micronaut.http.body.AsyncRequestBodySource;
+import io.micronaut.function.aws.proxy.ApiGatewayServletRequest;
+import io.micronaut.http.body.stream.BodySizeLimits;
+import io.micronaut.http.form.MultipartReader;
+import io.micronaut.http.server.HttpServerConfiguration;
+import io.micronaut.http.server.binding.AsyncRequestBodyFactory;
 import io.micronaut.function.BinaryTypeConfiguration;
 import io.micronaut.servlet.http.BodyBuilder;
 import io.micronaut.servlet.http.ServletExchange;
 import io.micronaut.servlet.http.ServletHttpHandler;
 import jakarta.inject.Singleton;
+
+import java.util.function.Supplier;
 
 /**
  * Implementation of {@link ServletHttpHandler} for input {@link com.amazonaws.services.lambda.runtime.events.ApplicationLoadBalancerRequestEvent} and response {@link com.amazonaws.services.lambda.runtime.events.ApplicationLoadBalancerResponseEvent}.
@@ -36,8 +45,14 @@ import jakarta.inject.Singleton;
 @Singleton
 public class APIGatewayV2HTTPEventHandler extends ServletHttpHandler<APIGatewayV2HTTPEvent, APIGatewayV2HTTPResponse> {
 
+    private final Supplier<AsyncRequestBodySource> asyncRequestBodySource;
+    private final Supplier<BodySizeLimits> bodySizeLimits = SupplierUtil.memoized(this::bodySizeLimits);
+    private final Supplier<MultipartReader.Limits> multipartLimits = SupplierUtil.memoized(() ->
+        ApiGatewayServletRequest.multipartLimits(getApplicationContext().findBean(HttpServerConfiguration.class).orElse(null)));
+
     public APIGatewayV2HTTPEventHandler(ApplicationContext applicationContext) {
         super(applicationContext, applicationContext.getBean(ConversionService.class));
+        this.asyncRequestBodySource = SupplierUtil.memoized(() -> applicationContext.findBean(AsyncRequestBodyFactory.class).orElse(null));
     }
 
     @Override
@@ -45,7 +60,7 @@ public class APIGatewayV2HTTPEventHandler extends ServletHttpHandler<APIGatewayV
         APIGatewayV2HTTPEvent request,
         APIGatewayV2HTTPResponse response
     ) {
-        return new APIGatewayV2HTTPEventServletRequest<>(
+        APIGatewayV2HTTPEventServletRequest<Object> exchange = new APIGatewayV2HTTPEventServletRequest<>(
             request,
             new APIGatewayV2HTTPResponseServletResponse<>(
                 getApplicationContext().getConversionService(),
@@ -54,5 +69,9 @@ public class APIGatewayV2HTTPEventHandler extends ServletHttpHandler<APIGatewayV
             applicationContext.getConversionService(),
             applicationContext.getBean(BodyBuilder.class)
         );
+        exchange.setAsyncRequestBodySource(asyncRequestBodySource.get());
+        exchange.setBodySizeLimits(bodySizeLimits.get());
+        exchange.setMultipartLimits(multipartLimits.get());
+        return exchange;
     }
 }
