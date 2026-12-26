@@ -28,6 +28,9 @@ snippet::io.micronaut.docs.function.client.aws.atnamed.AnalyticsClient[tags="cla
 
 <1> The value of the `@Named` annotation matches the bean's name used in configuration `aws.lambda.functions.`**analytics**`.function-name`.
 
+[.lang-typescript]
+NOTE: In TypeScript the client is an abstract class, and `provided()` stands for the body that Micronaut implements. The method returns a `Promise`, so that the call does not block an event loop.
+
 Alternatively, you can remove the `@Named` annotation and match the method name to the function bean name.
 
 snippet::io.micronaut.docs.function.client.aws.methodnamed.AnalyticsClient[tags="clazz"]

@@ -25,3 +25,6 @@ snippet::io.micronaut.docs.function.aws.Handler[tags="clazz", languages="java,ko
 
 [.lang-python]
 NOTE: The AWS Lambda runtime instantiates the handler class before any Micronaut application context (and with it the Python runtime) exists, so the handler configured in AWS Lambda is a Java, Kotlin or Groovy class. The `@FunctionBean` it resolves, such as the `EventLogger` above, can be written in Python: keep the default handler and set the `micronaut.function.name` property, or use the Java `Handler` shown here.
+
+[.lang-typescript]
+NOTE: The AWS Lambda runtime creates the handler class itself, before an application context and the event loops that run TypeScript exist, so the handler is a Java, Kotlin or Groovy class. The `@FunctionBean` that it resolves, such as the `EventLogger` above, can be written in TypeScript: keep the default handler and set the `micronaut.function.name` property, or write a handler such as this one in Java.
