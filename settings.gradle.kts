@@ -10,7 +10,7 @@ pluginManagement {
 }
 
 plugins {
-    id("io.micronaut.build.shared.settings") version "8.3.0"
+    id("io.micronaut.build.shared.settings") version "8.4.0"
 }
 
 enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")
@@ -63,7 +63,9 @@ include("test-suite-http-server-tck-function-aws-api-gateway-proxy-payloadv2")
 include("test-suite-http-server-tck-function-aws-api-proxy-test")
 include("test-suite-kotlin")
 include("test-suite-python")
+include("test-suite-scala")
 include("test-suite-function-client-aws-kotlin")
+include("test-suite-function-client-aws-scala")
 include("test-suite-s3")
 
 configure<io.micronaut.build.MicronautBuildSettingsExtension> {

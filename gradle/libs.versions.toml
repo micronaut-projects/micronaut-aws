@@ -13,6 +13,8 @@ micronaut-groovy = "5.1.0"
 micronaut-logging = "2.1.0"
 micronaut-mongodb = "6.2.0"
 micronaut-reactor = "4.3.0"
+micronaut-scala = "1.0.0-M4"
+scala = "3.9.0"
 micronaut-serde = "3.2.6"
 micronaut-servlet = "6.2.3"
 micronaut-security = "5.5.4"
@@ -48,6 +50,9 @@ micronaut-discovery-client = { module = "io.micronaut.discovery:micronaut-discov
 micronaut-groovy = { module = "io.micronaut.groovy:micronaut-groovy-bom", version.ref = "micronaut-groovy" }
 micronaut-mongodb = { module = "io.micronaut.mongodb:micronaut-mongo-bom", version.ref = "micronaut-mongodb" }
 micronaut-reactor = { module = "io.micronaut.reactor:micronaut-reactor-bom", version.ref = "micronaut-reactor" }
+micronaut-inject-scala = { module = "io.micronaut.scala:micronaut-inject-scala_3.9.0", version.ref = "micronaut-scala" }
+micronaut-runtime-scala = { module = "io.micronaut.scala:micronaut-runtime-scala", version.ref = "micronaut-scala" }
+scala3-library = { module = "org.scala-lang:scala3-library_3", version.ref = "scala" }
 micronaut-serde = { module = "io.micronaut.serde:micronaut-serde-bom", version.ref = "micronaut-serde" }
 micronaut-servlet = { module = "io.micronaut.servlet:micronaut-servlet-bom", version.ref = "micronaut-servlet" }
 micronaut-security = { module = "io.micronaut.security:micronaut-security-bom", version.ref = "micronaut-security" }
