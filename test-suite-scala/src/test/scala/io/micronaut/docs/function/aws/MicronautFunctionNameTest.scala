@@ -8,15 +8,17 @@ import org.junit.jupiter.api.Test
 
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import scala.util.Using
 
 @MicronautTest
 class MicronautFunctionNameTest:
 
   @Test
-  def contextGetFunctionNameHasPriorityOverMicronautFunctionNameProperty(): Unit =
-    val context = ApplicationContext.run(java.util.Map.of[String, Object]("micronaut.function.name", "capitalize"))
-    val handler = MicronautRequestStreamHandler(context)
-    val output = ByteArrayOutputStream()
-    handler.handleRequest(ByteArrayInputStream("jOHn".getBytes), output, StubContext("uppercase"))
-    assertEquals("John", output.toString)
-    handler.close()
+  def micronautFunctionNamePropertyHasPriorityOverContextGetFunctionName(): Unit =
+    Using.resource(ApplicationContext.run(java.util.Map.of[String, Object]("micronaut.function.name", "capitalize"))) { context =>
+      val handler = MicronautRequestStreamHandler(context)
+      val output = ByteArrayOutputStream()
+      handler.handleRequest(ByteArrayInputStream("jOHn".getBytes), output, StubContext("uppercase"))
+      assertEquals("John", output.toString)
+      handler.close()
+    }

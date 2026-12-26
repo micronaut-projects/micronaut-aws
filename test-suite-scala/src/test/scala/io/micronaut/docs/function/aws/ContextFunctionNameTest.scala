@@ -12,7 +12,7 @@ import java.io.ByteArrayOutputStream
 class ContextFunctionNameTest:
 
   @Test
-  def contextGetFunctionNameHasPriorityOverMicronautFunctionNameProperty(): Unit =
+  def contextGetFunctionNameIsUsedWithoutMicronautFunctionNameProperty(): Unit =
     val handler = MicronautRequestStreamHandler()
     val output = ByteArrayOutputStream()
     handler.handleRequest(ByteArrayInputStream("jOHn".getBytes), output, StubContext("uppercase"))
