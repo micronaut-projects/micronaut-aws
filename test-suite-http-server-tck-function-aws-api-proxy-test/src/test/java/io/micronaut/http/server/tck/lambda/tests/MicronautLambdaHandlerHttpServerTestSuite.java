@@ -47,7 +47,6 @@ import org.junit.platform.suite.api.SuiteDisplayName;
     "io.micronaut.http.server.tck.tests.MaxRequestSizeTest",                     // API Gateway and Lambda limit the payload, the function has no request size limit of its own
     "io.micronaut.http.server.tck.tests.exceptions.BodyWriterExceptionTest",     // TODO: an error of the body writer is answered by the error routes only in micronaut-servlet-core 6.3, which is not released yet
     "io.micronaut.http.server.tck.tests.forms.FormBindingDeadlockTest",          // asserts the server detects a form binding deadlock; the event carries the whole form before the route runs, there is none to detect
-    "io.micronaut.http.server.tck.tests.forms.FormsSubmissionsWithListsTest",    // replaced by FormsSubmissionsWithListsFirstValueTest, which keeps only the first value of a repeated form key
     "io.micronaut.http.server.tck.tests.FilterProxyTest",                        // proxies the request with the ProxyHttpClient to the EmbeddedServer, which a function does not have
 })
 @SuiteDisplayName("HTTP Server TCK for Function AWS API Proxy Test")

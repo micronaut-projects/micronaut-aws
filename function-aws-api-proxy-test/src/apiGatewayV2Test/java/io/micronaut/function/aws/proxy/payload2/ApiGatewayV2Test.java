@@ -472,7 +472,7 @@ class ApiGatewayV2Test {
                 "/test/lambdaApiGateway/bodyParameters",
                 "parameter1=value1%2Cvalue2&parameter1=value3"),
             """
-            {"parameter1":["value1,value2"]}""");
+            {"parameter1":["value1,value2","value3"]}""");
     }
 
     /**
@@ -485,7 +485,7 @@ class ApiGatewayV2Test {
                 "/test/lambdaApiGateway/bodyParameters",
                 "parameter1=value1,value2&parameter1=value3"),
             """
-            {"parameter1":["value1,value2"]}""");
+            {"parameter1":["value1,value2","value3"]}""");
     }
 
     /**

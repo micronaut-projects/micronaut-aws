@@ -583,7 +583,7 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
 
     @Override
     public MutableHttpRequest<T> uri(URI uri) {
-        if (!Objects.equals(this.uri.getRawQuery(), uri.getRawQuery())) {
+        if (!Objects.equals(this.uri == null ? null : this.uri.getRawQuery(), uri.getRawQuery())) {
             // the query parameters are those of the new URI
             this.parameters.set(null);
             this.uriChanged = true;

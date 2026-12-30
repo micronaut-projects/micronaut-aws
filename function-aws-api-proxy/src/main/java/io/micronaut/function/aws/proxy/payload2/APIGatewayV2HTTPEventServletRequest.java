@@ -24,7 +24,6 @@ import io.micronaut.core.convert.ConversionService;
 import io.micronaut.core.util.CollectionUtils;
 import io.micronaut.core.util.StringUtils;
 import io.micronaut.function.aws.proxy.ApiGatewayServletRequest;
-import io.micronaut.function.aws.proxy.MapListOfStringAndMapStringMutableHttpParameters;
 import io.micronaut.http.HttpHeaders;
 import io.micronaut.http.MediaType;
 import io.micronaut.http.MutableHttpHeaders;
@@ -43,7 +42,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 
 /**
  * Implementation of {@link ServletHttpRequest} for AWS API Gateway Proxy.
@@ -101,12 +99,13 @@ public final class APIGatewayV2HTTPEventServletRequest<B> extends ApiGatewayServ
             // API Gateway always provides "rawQueryString", but other callers, such as the test server, may not
             return transformCommaSeparatedValue(requestEvent.getQueryStringParameters());
         }
-        if (StringUtils.isEmpty(rawQueryString)) {
-            return Collections.emptyMap();
-        } else {
-            QueryStringDecoder decoder = new QueryStringDecoder(rawQueryString, charset, false);
-            return decoder.parameters();
-        }
+        return decodeRawQuery(rawQueryString, charset);
+    }
+
+    private static Map<String, List<String>> decodeRawQuery(@Nullable String rawQuery, Charset charset) {
+        return StringUtils.isEmpty(rawQuery)
+            ? Collections.emptyMap()
+            : new QueryStringDecoder(rawQuery, charset, false).parameters();
     }
 
     @Override
@@ -134,7 +133,8 @@ public final class APIGatewayV2HTTPEventServletRequest<B> extends ApiGatewayServ
     public MutableHttpParameters getParameters() {
         return getParameters(
             Collections::emptyMap,
-            () -> buildMultiQueryParameters(getNativeRequest(), getCharacterEncoding())
+            // The query of the current URI, not of the event, since a filter may have changed the URI
+            () -> decodeRawQuery(getUri().getRawQuery(), getCharacterEncoding())
         );
     }
 
@@ -150,36 +150,15 @@ public final class APIGatewayV2HTTPEventServletRequest<B> extends ApiGatewayServ
         @NonNull Supplier<Map<String, List<String>>> multiQueryStringParametersSupplier
     ) {
         MediaType mediaType = getContentType().orElse(MediaType.APPLICATION_JSON_TYPE);
-
         if (isFormSubmission(mediaType)) {
-            MapListOfStringAndMapStringMutableHttpParameters result = getParametersFromBody(null);
-
-            Map<CharSequence, List<String>> all = new LinkedHashMap<>();
-            for (String name : result.names()) {
-                List<String> values = result.getAll(name);
-                if (!values.isEmpty()) {
-                    // Unlike query parameters, Micronaut only takes one value per key in a body request
-                    String first = values.get(0);
-                    List<String> converted = Collections.singletonList(first);
-
-                    // This mirrors Micronaut v4's default binding behavior:
-                    // If there is only one value, try to convert it to a List<String>.
-                    // This triggers the StringToIterableConverter, unless overridden, which splits on commas.
-                    //List<String> converted = conversionService.convert(
-                    //    first,
-                    //    Argument.listOf(String.class)
-                    //).orElse(values);
-
-                    all.put(name, converted);
-                }
-            }
-            return new SimpleHttpParameters(all, conversionService);
+            return super.getParameters(queryStringParametersSupplier, multiQueryStringParametersSupplier);
         }
 
+        // Unlike the base class, a query parameter value with a comma is converted to a list on a comma delimiter
         Map<String, List<String>> parameters = multiQueryStringParametersSupplier.get();
         Map<CharSequence, List<String>> charSeqMap = parameters == null ?
             Collections.emptyMap() :
-            parameters.entrySet().stream().collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
+            new LinkedHashMap<>(parameters);
         return new SimpleHttpParameters(charSeqMap, conversionService);
     }
 
