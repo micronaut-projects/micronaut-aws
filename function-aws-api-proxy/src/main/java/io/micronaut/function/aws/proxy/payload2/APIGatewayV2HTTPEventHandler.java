@@ -66,11 +66,9 @@ public class APIGatewayV2HTTPEventHandler extends ServletHttpHandler<APIGatewayV
         RequestBinderRegistry registry = applicationContext.getBean(RequestArgumentSatisfier.class).getBinderRegistry();
         var original = registry.findArgumentBinder(Argument.of(CompletedFileUpload.class)).orElse(null);
         if (original != null && !(original instanceof LambdaCompletedFileUploadBinder)) {
-            long maxFileSize = applicationContext.getProperty("micronaut.server.multipart.max-file-size", Long.class)
-                .orElse(HttpServerConfiguration.MultipartConfiguration.DEFAULT_MAX_FILE_SIZE)
-                .longValue();
+            HttpServerConfiguration configuration = applicationContext.findBean(HttpServerConfiguration.class).orElse(null);
             try {
-                registry.addArgumentBinder(new LambdaCompletedFileUploadBinder(maxFileSize, original));
+                registry.addArgumentBinder(new LambdaCompletedFileUploadBinder(configuration, original));
             } catch (UnsupportedOperationException ignored) {
                 // Immutable registries receive the Lambda binder through dependency injection.
             }

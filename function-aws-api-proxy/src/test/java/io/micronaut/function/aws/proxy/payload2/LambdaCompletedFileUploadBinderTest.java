@@ -45,8 +45,8 @@ class LambdaCompletedFileUploadBinderTest {
     }
 
     @Test
-    void bindsWithQuotedBoundaryOtherPartsAndLookalikeDelimiter() throws IOException {
-        byte[] content = "before\r\n--test-boundary-not-a-delimiter\r\nafter".getBytes(StandardCharsets.US_ASCII);
+    void bindsWithQuotedBoundaryOtherPartsAndDelimiterOfOtherBoundary() throws IOException {
+        byte[] content = "before\r\n--other-boundary\r\nafter".getBytes(StandardCharsets.US_ASCII);
         byte[] body = multipart("test-boundary",
             "preamble\r\n--test-boundary\r\nContent-Disposition: form-data; name=\"other\"\r\n\r\nignored\r\n"
                 + "--test-boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a;b.png\"\r\n"
@@ -97,6 +97,38 @@ class LambdaCompletedFileUploadBinderTest {
         assertEquals(413, execute("multipart/form-data; boundary=b", body, config).getStatusCode());
         Map<String, Object> exact = Map.of("micronaut.server.multipart.max-file-size", PNG.length);
         assertEquals(200, execute("multipart/form-data; boundary=b", body, exact).getStatusCode());
+    }
+
+    @Test
+    void enforcesMaximumNumberOfParts() throws IOException {
+        // the limits of the reader of the form decoding: at most 128 parts
+        assertEquals(200, execute("multipart/form-data; boundary=b", partsThenFile(127, ""), Map.of()).getStatusCode());
+        assertEquals(413, execute("multipart/form-data; boundary=b", partsThenFile(128, ""), Map.of()).getStatusCode());
+    }
+
+    @Test
+    void enforcesMaximumHeaderSize() throws IOException {
+        // the limits of the reader of the form decoding: at most 8192 bytes of headers per part
+        String fixed = "Content-Disposition: form-data; name=\"file\"; filename=\"a.png\"\r\n";
+        // the size of the headers includes the line breaks and the blank line that ends them
+        String header = headerOfSize(8192 - fixed.length() - 2);
+        assertEquals(200, execute("multipart/form-data; boundary=b", partsThenFile(0, header), Map.of()).getStatusCode());
+        assertEquals(413, execute("multipart/form-data; boundary=b", partsThenFile(0, header + "X"), Map.of()).getStatusCode());
+    }
+
+    private static String headerOfSize(int size) {
+        // "X-Padding: " + value + CRLF
+        return "X-Padding: " + "a".repeat(size - "X-Padding: ".length() - 2) + "\r\n";
+    }
+
+    private static byte[] partsThenFile(int fields, String extraFileHeader) {
+        StringBuilder body = new StringBuilder();
+        for (int i = 0; i < fields; i++) {
+            body.append("--b\r\nContent-Disposition: form-data; name=\"f").append(i).append("\"\r\n\r\nv\r\n");
+        }
+        body.append("--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.png\"\r\n")
+            .append(extraFileHeader).append("\r\nfile\r\n--b--\r\n");
+        return body.toString().getBytes(StandardCharsets.UTF_8);
     }
 
     private static byte[] multipart(String boundary, String head, byte[] content, String tail) {

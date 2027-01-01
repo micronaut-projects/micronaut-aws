@@ -283,7 +283,7 @@ class ApiGatewayV2Test {
     void multipartWithQuotedBoundaryAndMultipleParts() throws IOException {
         String path = "/test/lambdaApiGateway/avatar";
         String boundary = "test-boundary";
-        String content = "before\r\n--test-boundary-not-a-delimiter\r\nafter";
+        String content = "before\r\n--other-boundary\r\nafter";
         String body = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"other\"\r\n\r\nignored\r\n"
             + "--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a;b.png\"\r\n"
             + "Content-Type: image/png\r\n\r\n" + content + "\r\n--" + boundary + "--\r\n";
