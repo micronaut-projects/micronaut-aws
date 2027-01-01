@@ -21,6 +21,7 @@ import com.amazonaws.services.lambda.runtime.Context;
 import com.amazonaws.services.lambda.runtime.LambdaLogger;
 import io.micronaut.context.BeanContext;
 import io.micronaut.context.RuntimeBeanDefinition;
+import io.micronaut.context.exceptions.DisabledBeanException;
 import io.micronaut.inject.BeanDefinition;
 import io.micronaut.inject.qualifiers.PrimaryQualifier;
 import org.jspecify.annotations.NonNull;
@@ -66,7 +67,7 @@ public class DefaultLambdaContextFactory implements LambdaContextFactory {
     /**
      * A bean whose instance changes with each invocation. {@link BeanContext#registerSingleton(Class, Object)} adds a
      * bean definition every time it is called, which makes each invocation slower than the previous one. Hence, a
-     * single bean definition is registered, which supplies the latest instance.
+     * single bean definition is registered, which supplies the instance of the current invocation.
      *
      * @param <T> The bean type
      */
@@ -83,10 +84,14 @@ public class DefaultLambdaContextFactory implements LambdaContextFactory {
         }
 
         synchronized void set(@Nullable T newInstance) {
+            T previousInstance = instance.getAndSet(newInstance);
             if (newInstance == null) {
+                if (previousInstance != null && declaredByApplication) {
+                    // restore the bean declared by the application
+                    beanContext.destroyBean(previousInstance);
+                }
                 return;
             }
-            instance.set(newInstance);
             if (!registered) {
                 registered = true;
                 register();
@@ -95,6 +100,15 @@ public class DefaultLambdaContextFactory implements LambdaContextFactory {
                 // a second bean definition would make the bean ambiguous, replace the instance of the existing one
                 beanContext.registerSingleton(type, newInstance);
             }
+        }
+
+        private T get() {
+            T currentInstance = instance.get();
+            if (currentInstance == null) {
+                // never supply the instance of a previous invocation, the lookup fails with a NoSuchBeanException
+                throw new DisabledBeanException("The Lambda Context of the current invocation has no " + type.getSimpleName());
+            }
+            return currentInstance;
         }
 
         private void register() {
@@ -110,7 +124,7 @@ public class DefaultLambdaContextFactory implements LambdaContextFactory {
                 .toList()
                 .forEach(beanContext::destroyBean);
             // not a singleton, so that the supplier is called for each lookup
-            RuntimeBeanDefinition.Builder<T> builder = RuntimeBeanDefinition.builder(type, instance::get);
+            RuntimeBeanDefinition.Builder<T> builder = RuntimeBeanDefinition.builder(type, this::get);
             if (!existing.isEmpty() && existing.stream().noneMatch(BeanDefinition::isPrimary)) {
                 // take precedence over the bean definitions registered programmatically
                 builder.qualifier(PrimaryQualifier.instance());

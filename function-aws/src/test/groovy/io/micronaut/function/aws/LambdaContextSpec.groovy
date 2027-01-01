@@ -9,6 +9,7 @@ import io.micronaut.context.RuntimeBeanDefinition
 import io.micronaut.context.annotation.Any
 import io.micronaut.context.annotation.Factory
 import io.micronaut.context.annotation.Requires
+import io.micronaut.context.exceptions.NoSuchBeanException
 import io.micronaut.core.annotation.NonNull
 import io.micronaut.inject.qualifiers.PrimaryQualifier
 import io.micronaut.inject.qualifiers.Qualifiers
@@ -213,6 +214,86 @@ class LambdaContextSpec extends Specification {
             stopped = true
             this
         }
+    }
+
+    void "#type.simpleName of a previous invocation is not resolved if the current invocation has none"() {
+        given:
+        MicronautRequestHandler handler = new LambdaContextSpecHandler(ApplicationContext.builder()
+                .properties(["spec.name": "LambdaContextSpec"]))
+        ApplicationContext applicationContext = handler.applicationContext
+        Context first = createContext("first")
+        Context third = createContext("third")
+
+        when:
+        handler.handleRequest("Foo", first)
+
+        then:
+        applicationContext.getBean(type).is(value(first))
+
+        when:
+        handler.handleRequest("Foo", createContextWithoutCollaborators())
+
+        then:
+        !applicationContext.findBean(type).isPresent()
+        applicationContext.getBeansOfType(type).isEmpty()
+
+        when:
+        applicationContext.getBean(type)
+
+        then:
+        thrown(NoSuchBeanException)
+
+        when:
+        handler.handleRequest("Foo", third)
+
+        then:
+        applicationContext.getBean(type).is(value(third))
+        applicationContext.getBeanDefinitions(type).size() == 1
+
+        cleanup:
+        handler.close()
+
+        where:
+        type            | value
+        CognitoIdentity | { Context c -> c.identity }
+        ClientContext   | { Context c -> c.clientContext }
+        LambdaLogger    | { Context c -> c.logger }
+    }
+
+    void "the identity declared by the application is resolved if the current invocation has none"() {
+        given:
+        MicronautRequestHandler handler = new LambdaContextSpecHandler(ApplicationContext.builder()
+                .properties(["spec.name": "LambdaContextSpec", "declare.identity": "true"]))
+        Context first = createContext("first")
+
+        when:
+        handler.handleRequest("Foo", first)
+
+        then:
+        handler.applicationContext.getBean(CognitoIdentity).is(first.identity)
+
+        when:
+        handler.handleRequest("Foo", createContextWithoutCollaborators())
+
+        then:
+        handler.applicationContext.getBean(CognitoIdentity).identityId == "declared"
+
+        cleanup:
+        handler.close()
+    }
+
+    @Requires(property = "declare.identity", value = "true")
+    @Factory
+    static class DeclaredIdentityFactory {
+        @Singleton
+        CognitoIdentity identity() {
+            new DeclaredIdentity()
+        }
+    }
+
+    static class DeclaredIdentity implements CognitoIdentity {
+        final String identityId = "declared"
+        final String identityPoolId = null
     }
 
     @Requires(property = "declare.context", value = "true")
