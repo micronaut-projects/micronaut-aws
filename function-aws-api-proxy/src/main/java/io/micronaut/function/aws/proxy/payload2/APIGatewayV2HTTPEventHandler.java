@@ -20,14 +20,18 @@ import com.amazonaws.services.lambda.runtime.events.APIGatewayV2HTTPResponse;
 import io.micronaut.context.ApplicationContext;
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.convert.ConversionService;
+import io.micronaut.core.type.Argument;
 import io.micronaut.core.util.SupplierUtil;
 import io.micronaut.http.body.AsyncRequestBodySource;
 import io.micronaut.function.aws.proxy.ApiGatewayServletRequest;
+import io.micronaut.function.BinaryTypeConfiguration;
+import io.micronaut.http.bind.RequestBinderRegistry;
 import io.micronaut.http.body.stream.BodySizeLimits;
 import io.micronaut.http.form.MultipartReader;
+import io.micronaut.http.multipart.CompletedFileUpload;
 import io.micronaut.http.server.HttpServerConfiguration;
 import io.micronaut.http.server.binding.AsyncRequestBodyFactory;
-import io.micronaut.function.BinaryTypeConfiguration;
+import io.micronaut.http.server.binding.RequestArgumentSatisfier;
 import io.micronaut.servlet.http.BodyBuilder;
 import io.micronaut.servlet.http.ServletExchange;
 import io.micronaut.servlet.http.ServletHttpHandler;
@@ -37,6 +41,11 @@ import java.util.function.Supplier;
 
 /**
  * Implementation of {@link ServletHttpHandler} for input {@link com.amazonaws.services.lambda.runtime.events.ApplicationLoadBalancerRequestEvent} and response {@link com.amazonaws.services.lambda.runtime.events.ApplicationLoadBalancerResponseEvent}.
+ * Uses comma separated header values instead of "multiValueHeaders". And puts cookies in "cookies"
+ * instead of as "Set-Cookie" headers.
+ * @see <a href="https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-develop-integrations-lambda.html#http-api-develop-integrations-lambda.proxy-format">
+ *     Create AWS Lambda proxy integrations for HTTP APIs in API Gateway
+ *     </a>
  *
  * @author Tim Yates
  * @since 4.0.0
@@ -53,6 +62,17 @@ public class APIGatewayV2HTTPEventHandler extends ServletHttpHandler<APIGatewayV
     public APIGatewayV2HTTPEventHandler(ApplicationContext applicationContext) {
         super(applicationContext, applicationContext.getBean(ConversionService.class));
         this.asyncRequestBodySource = SupplierUtil.memoized(() -> applicationContext.findBean(AsyncRequestBodyFactory.class).orElse(null));
+
+        RequestBinderRegistry registry = applicationContext.getBean(RequestArgumentSatisfier.class).getBinderRegistry();
+        var original = registry.findArgumentBinder(Argument.of(CompletedFileUpload.class)).orElse(null);
+        if (original != null && !(original instanceof LambdaCompletedFileUploadBinder)) {
+            HttpServerConfiguration configuration = applicationContext.findBean(HttpServerConfiguration.class).orElse(null);
+            try {
+                registry.addArgumentBinder(new LambdaCompletedFileUploadBinder(configuration, original));
+            } catch (UnsupportedOperationException ignored) {
+                // Immutable registries receive the Lambda binder through dependency injection.
+            }
+        }
     }
 
     @Override

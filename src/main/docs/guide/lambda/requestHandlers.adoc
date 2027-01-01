@@ -70,6 +70,15 @@ The API Gateway handlers, api:function.aws.proxy.payload1.ApiGatewayProxyRequest
 
 The limits of 128 fields or parts, and of 8192 bytes of headers per part, are fixed.
 
+== Response Headers and Cookies with Payload Format 2.0
+
+The response of api:function.aws.proxy.payload2.APIGatewayV2HTTPEventFunction[] follows the payload format 2.0 response, which has no `multiValueHeaders`. If you read the `APIGatewayV2HTTPResponse` event directly, for example in a test, look for the values in these places:
+
+* **Repeated headers:** The values of a header that the application sets more than once are joined with a comma in a single entry of `headers`. For example, two `X-Custom` values `a` and `b` appear as `"X-Custom": "a,b"`.
+* **Cookies:** The values of the `Set-Cookie` header are not in `headers`, whatever the spelling of the header name. Each one is an entry of `cookies`, for example `"cookies": ["id=1; Path=/", "theme=dark"]`.
+
+The handlers for payload format 1.0 and for the Application Load Balancer are not affected. They keep the repeated headers, including `Set-Cookie`, in `multiValueHeaders`.
+
 == Handler Formats
 
 https://docs.aws.amazon.com/lambda/latest/dg/java-handler.html[AWS Lambda Handler] supports two formats:
