@@ -1,12 +1,20 @@
 package io.micronaut.function.aws.proxy.payload2;
 
+import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyRequestEvent;
+import com.amazonaws.services.lambda.runtime.events.APIGatewayProxyResponseEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayV2HTTPEvent;
 import com.amazonaws.services.lambda.runtime.events.APIGatewayV2HTTPResponse;
 import io.micronaut.context.ApplicationContext;
 import io.micronaut.context.annotation.Requires;
 import io.micronaut.core.util.StringUtils;
 import io.micronaut.function.aws.proxy.MockLambdaContext;
+import io.micronaut.function.aws.proxy.payload1.ApiGatewayProxyRequestEventFunction;
+import io.micronaut.core.bind.ArgumentBinder;
+import io.micronaut.core.convert.ConversionContext;
+import io.micronaut.core.type.Argument;
+import io.micronaut.http.HttpRequest;
 import io.micronaut.http.MediaType;
+import io.micronaut.http.bind.binders.PendingRequestBindingResult;
 import io.micronaut.http.annotation.Consumes;
 import io.micronaut.http.annotation.Controller;
 import io.micronaut.http.annotation.Put;
@@ -107,6 +115,45 @@ class LambdaCompletedFileUploadBinderTest {
         assertEquals(413, execute("multipart/form-data; boundary=b", fileOfSize(1025), config).getStatusCode());
     }
 
+    @Test
+    void bindsAnUploadOfAnotherApiGatewayAdapterWithTheBinderOfTheServer() {
+        // both adapters are on the classpath: the request of payload format 1 is not a Lambda V2 event
+        byte[] body = multipart("b",
+            "--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"avatar.png\"\r\n"
+                + "Content-Type: image/png\r\n\r\n", PNG, "\r\n--b--\r\n");
+        APIGatewayProxyRequestEvent event = new APIGatewayProxyRequestEvent();
+        event.setPath(PATH);
+        event.setHttpMethod("PUT");
+        event.setHeaders(Map.of("Content-Type", "multipart/form-data; boundary=b"));
+        event.setIsBase64Encoded(true);
+        event.setBody(Base64.getEncoder().encodeToString(body));
+        try (ApiGatewayProxyRequestEventFunction handler = new ApiGatewayProxyRequestEventFunction(
+            ApplicationContext.builder().properties(config(Map.of())).build())) {
+            APIGatewayProxyResponseEvent response = handler.handleRequest(event, new MockLambdaContext());
+            assertEquals(200, response.getStatusCode(), response.getBody());
+            assertEquals("avatar.png:image/png:" + Base64.getEncoder().encodeToString(PNG), response.getBody());
+        }
+    }
+
+    @Test
+    void theInjectedBinderPassesARequestOfAnotherApiGatewayAdapterToTheBinderOfTheServer() {
+        byte[] body = multipart("b",
+            "--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"avatar.png\"\r\n"
+                + "Content-Type: image/png\r\n\r\n", PNG, "\r\n--b--\r\n");
+        APIGatewayProxyRequestEvent event = new APIGatewayProxyRequestEvent();
+        event.setPath(PATH + "/injected");
+        event.setHttpMethod("PUT");
+        event.setHeaders(Map.of("Content-Type", "multipart/form-data; boundary=b"));
+        event.setIsBase64Encoded(true);
+        event.setBody(Base64.getEncoder().encodeToString(body));
+        try (ApiGatewayProxyRequestEventFunction handler = new ApiGatewayProxyRequestEventFunction(
+            ApplicationContext.builder().properties(config(Map.of())).build())) {
+            APIGatewayProxyResponseEvent response = handler.handleRequest(event, new MockLambdaContext());
+            // the injected binder must not refuse the request, as it is not a Lambda V2 event
+            assertEquals("bound by the server", response.getBody(), response.getBody());
+        }
+    }
+
     private static byte[] fileOfSize(int size) {
         byte[] content = new byte[size];
         Arrays.fill(content, (byte) 'a');
@@ -155,11 +202,15 @@ class LambdaCompletedFileUploadBinderTest {
         return result;
     }
 
-    private static APIGatewayV2HTTPResponse execute(String contentType, byte[] body, Map<String, Object> extraConfig) throws IOException {
+    private static Map<String, Object> config(Map<String, Object> extraConfig) {
         Map<String, Object> config = new HashMap<>(extraConfig);
         config.put("micronaut.security.enabled", StringUtils.FALSE);
         config.put("spec.name", SPEC_NAME);
-        try (ApplicationContext ctx = ApplicationContext.builder().properties(config).build();
+        return config;
+    }
+
+    private static APIGatewayV2HTTPResponse execute(String contentType, byte[] body, Map<String, Object> extraConfig) throws IOException {
+        try (ApplicationContext ctx = ApplicationContext.builder().properties(config(extraConfig)).build();
              APIGatewayV2HTTPEventFunction handler = new APIGatewayV2HTTPEventFunction(ctx)) {
             String json = """
                 {"version":"2.0","rawPath":"%1$s","rawQueryString":"",
@@ -175,6 +226,21 @@ class LambdaCompletedFileUploadBinderTest {
     @Requires(property = "spec.name", value = SPEC_NAME)
     @Controller
     static class UploadController {
+
+        private final LambdaCompletedFileUploadBinder binder;
+
+        UploadController(LambdaCompletedFileUploadBinder binder) {
+            this.binder = binder;
+        }
+
+        @Put(PATH + "/injected")
+        @Consumes(MediaType.MULTIPART_FORM_DATA)
+        String injected(HttpRequest<?> request) {
+            ArgumentBinder.BindingResult<CompletedFileUpload> result = binder.bind(
+                ConversionContext.of(Argument.of(CompletedFileUpload.class, "file")), request);
+            // the binder of the server answers with a pending result, the refusing fallback does not
+            return result instanceof PendingRequestBindingResult ? "bound by the server" : "refused";
+        }
 
         @Put(PATH)
         @Consumes(MediaType.MULTIPART_FORM_DATA)

@@ -15,6 +15,7 @@
  */
 package io.micronaut.function.aws.proxy.payload2;
 
+import io.micronaut.context.BeanProvider;
 import io.micronaut.core.annotation.Internal;
 import io.micronaut.core.bind.ArgumentBinder;
 import io.micronaut.core.bind.annotation.Bindable;
@@ -32,6 +33,8 @@ import io.micronaut.http.form.MultipartReader;
 import io.micronaut.http.multipart.CompletedFileUpload;
 import io.micronaut.http.multipart.FormFieldMetadata;
 import io.micronaut.http.server.HttpServerConfiguration;
+import io.micronaut.http.server.binding.CompletedFileUploadBinder;
+import io.micronaut.http.server.multipart.FormFactory;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import org.jspecify.annotations.Nullable;
@@ -67,11 +70,16 @@ public class LambdaCompletedFileUploadBinder implements TypedRequestArgumentBind
     private final ArgumentBinder<CompletedFileUpload, HttpRequest<?>> delegate;
 
     /**
+     * Requests that are not Lambda events, for example those of the other API Gateway adapters, are bound by the
+     * binder of the server, as they would be without this binder.
+     *
      * @param configuration The configuration of the server, {@code null} for the defaults
+     * @param formFactory   The form utilities of the binder of the server
      */
     @Inject
-    public LambdaCompletedFileUploadBinder(@Nullable HttpServerConfiguration configuration) {
-        this(configuration, (context, request) -> BindingResult.unsatisfied());
+    public LambdaCompletedFileUploadBinder(@Nullable HttpServerConfiguration configuration,
+                                           BeanProvider<FormFactory> formFactory) {
+        this(configuration, new CompletedFileUploadBinder(formFactory));
     }
 
     /**
