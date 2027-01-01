@@ -1,9 +1,11 @@
-Lambda Context is registered as a singleton each time the handler gets invoked. You can inject it by using:
+The Lambda Context of the current invocation is available as a bean. You can inject it by using:
 
 - `@Any BeanProvider<com.amazonaws.services.lambda.runtime.Context> context`
 
-If present in the Lambda Context, the following singletons are registered, and you can inject them:
+If present in the Lambda Context, the following beans are registered, and you can inject them:
 
 - `@Any BeanProvider<CognitoIdentity> context`
 - `@Any BeanProvider<ClientContext> context`
 - `@Any BeanProvider<LambdaLogger> context`
+
+Use a `BeanProvider`, and call `get()` while you handle the invocation, because the instances change with each invocation.

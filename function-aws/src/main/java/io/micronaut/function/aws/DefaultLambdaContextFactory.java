@@ -20,42 +20,80 @@ import com.amazonaws.services.lambda.runtime.CognitoIdentity;
 import com.amazonaws.services.lambda.runtime.Context;
 import com.amazonaws.services.lambda.runtime.LambdaLogger;
 import io.micronaut.context.BeanContext;
+import io.micronaut.context.RuntimeBeanDefinition;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import jakarta.inject.Singleton;
 
 /**
- * Registers singletons of type {@link Context}.
- * If the Lambda Context contains non-null {@link LambdaLogger}, {@link ClientContext} and {@link CognitoIdentity} they are registered as Singleton as well.
+ * Registers a bean of type {@link Context}, which resolves to the Lambda Context of the current invocation.
+ * If the Lambda Context contains non-null {@link LambdaLogger}, {@link ClientContext} and {@link CognitoIdentity} they are registered as well.
  * @author Sergio del Amo
  * @since 3.2.2
  */
 @Singleton
 public class DefaultLambdaContextFactory implements LambdaContextFactory {
 
-    private final BeanContext beanContext;
+    private final InvocationBean<Context> lambdaContext;
+    private final InvocationBean<LambdaLogger> lambdaLogger;
+    private final InvocationBean<ClientContext> clientContext;
+    private final InvocationBean<CognitoIdentity> cognitoIdentity;
 
     /**
      *
      * @param beanContext Bean Context.
      */
     public DefaultLambdaContextFactory(BeanContext beanContext) {
-        this.beanContext = beanContext;
+        this.lambdaContext = new InvocationBean<>(beanContext, Context.class);
+        this.lambdaLogger = new InvocationBean<>(beanContext, LambdaLogger.class);
+        this.clientContext = new InvocationBean<>(beanContext, ClientContext.class);
+        this.cognitoIdentity = new InvocationBean<>(beanContext, CognitoIdentity.class);
     }
 
     @Override
     public void registerSingletons(@NonNull Context context) {
-        beanContext.registerSingleton(Context.class, context);
-        LambdaLogger logger = context.getLogger();
-        if (logger != null) {
-            beanContext.registerSingleton(LambdaLogger.class, logger);
+        lambdaContext.set(context);
+        lambdaLogger.set(context.getLogger());
+        clientContext.set(context.getClientContext());
+        cognitoIdentity.set(context.getIdentity());
+    }
+
+    /**
+     * A bean whose instance changes with each invocation. {@link BeanContext#registerSingleton(Class, Object)} adds a
+     * bean definition every time it is called, which makes each invocation slower than the previous one. Hence, a
+     * single bean definition is registered, which supplies the latest instance.
+     *
+     * @param <T> The bean type
+     */
+    private static final class InvocationBean<T> {
+        private final BeanContext beanContext;
+        private final Class<T> type;
+        private volatile @Nullable T instance;
+        private boolean registered;
+        private boolean declaredByApplication;
+
+        InvocationBean(BeanContext beanContext, Class<T> type) {
+            this.beanContext = beanContext;
+            this.type = type;
         }
-        ClientContext clientContext = context.getClientContext();
-        if (clientContext != null) {
-            beanContext.registerSingleton(ClientContext.class, clientContext);
-        }
-        CognitoIdentity identity = context.getIdentity();
-        if (identity != null) {
-            beanContext.registerSingleton(CognitoIdentity.class, identity);
+
+        synchronized void set(@Nullable T newInstance) {
+            if (newInstance == null) {
+                return;
+            }
+            instance = newInstance;
+            if (!registered) {
+                registered = true;
+                declaredByApplication = beanContext.containsBean(type);
+                if (!declaredByApplication) {
+                    // not a singleton, so that the supplier is called for each lookup
+                    beanContext.registerBeanDefinition(RuntimeBeanDefinition.of(type, () -> instance));
+                }
+            }
+            if (declaredByApplication) {
+                // a second bean definition would make the bean ambiguous, replace the instance of the existing one
+                beanContext.registerSingleton(type, newInstance);
+            }
         }
     }
 }

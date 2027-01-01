@@ -5,6 +5,7 @@ import io.micronaut.context.ApplicationContext
 import io.micronaut.context.ApplicationContextBuilder
 import io.micronaut.context.BeanProvider
 import io.micronaut.context.annotation.Any
+import io.micronaut.context.annotation.Factory
 import io.micronaut.context.annotation.Requires
 import io.micronaut.core.annotation.NonNull
 import jakarta.inject.Inject
@@ -58,6 +59,106 @@ class LambdaContextSpec extends Specification {
         "XXX" == result
     }
 
+    void "invoking the handler repeatedly does not add bean definitions and resolves the beans of the current invocation"() {
+        given:
+        MicronautRequestHandler handler = new LambdaContextSpecHandler(ApplicationContext.builder()
+                .properties(Collections.singletonMap("spec.name", "LambdaContextSpec")))
+        ApplicationContext applicationContext = handler.applicationContext
+
+        when:
+        String result = handler.handleRequest("Foo", createContext("first"))
+        int numberOfBeanDefinitions = applicationContext.allBeanDefinitions.size()
+
+        then:
+        "first" == result
+
+        when:
+        List<String> results = (1..50).collect { handler.handleRequest("Foo", createContext("request-" + it)) }
+        Context last = createContext("last")
+        results << handler.handleRequest("Foo", last)
+
+        then: 'the beans are those of the current invocation'
+        results == (1..50).collect { "request-" + it } + ["last"]
+        applicationContext.getBean(Context).is(last)
+        applicationContext.getBean(LambdaLogger).is(last.logger)
+        applicationContext.getBean(CognitoIdentity).is(last.identity)
+        applicationContext.getBean(ClientContext).is(last.clientContext)
+
+        and: 'there is a single bean definition per type'
+        applicationContext.getBeanDefinitions(Context).size() == 1
+        applicationContext.getBeanDefinitions(LambdaLogger).size() == 1
+        applicationContext.getBeanDefinitions(CognitoIdentity).size() == 1
+        applicationContext.getBeanDefinitions(ClientContext).size() == 1
+        applicationContext.allBeanDefinitions.size() == numberOfBeanDefinitions
+
+        cleanup:
+        handler.close()
+    }
+
+    void "collaborators absent from the first Lambda Context are registered by a later invocation"() {
+        given:
+        MicronautRequestHandler handler = new LambdaContextSpecHandler(ApplicationContext.builder()
+                .properties(Collections.singletonMap("spec.name", "LambdaContextSpec")))
+        ApplicationContext applicationContext = handler.applicationContext
+
+        when:
+        handler.handleRequest("Foo", createContextWithoutCollaborators())
+
+        then:
+        !applicationContext.containsBean(LambdaLogger)
+        !applicationContext.containsBean(CognitoIdentity)
+        !applicationContext.containsBean(ClientContext)
+
+        when:
+        Context context = createContext("second")
+        handler.handleRequest("Foo", context)
+
+        then:
+        applicationContext.getBean(LambdaLogger).is(context.logger)
+        applicationContext.getBean(CognitoIdentity).is(context.identity)
+        applicationContext.getBean(ClientContext).is(context.clientContext)
+
+        cleanup:
+        handler.close()
+    }
+
+    void "the invocation's Lambda Context is resolved if the application declares a Context bean"() {
+        given:
+        MicronautRequestHandler handler = new LambdaContextSpecHandler(ApplicationContext.builder()
+                .properties(["spec.name": "LambdaContextSpec", "declare.context": "true"]))
+
+        expect:
+        "one" == handler.handleRequest("Foo", createContext("one"))
+        "two" == handler.handleRequest("Foo", createContext("two"))
+        handler.applicationContext.getBeanDefinitions(Context).size() == 1
+
+        cleanup:
+        handler.close()
+    }
+
+    @Requires(property = "declare.context", value = "true")
+    @Factory
+    static class DeclaredContextFactory {
+        @Singleton
+        Context context() {
+            new DeclaredContext()
+        }
+    }
+
+    static class DeclaredContext implements Context {
+        final String awsRequestId = "declared"
+        final String logGroupName = null
+        final String logStreamName = null
+        final String functionName = null
+        final String functionVersion = null
+        final String invokedFunctionArn = null
+        final CognitoIdentity identity = null
+        final ClientContext clientContext = null
+        final int remainingTimeInMillis = 0
+        final int memoryLimitInMB = 0
+        final LambdaLogger logger = null
+    }
+
     static interface RequestIdProvider {
         @NonNull
         Optional<String> requestId();
@@ -103,13 +204,15 @@ class LambdaContextSpec extends Specification {
         }
     }
 
-    Context createContext() {
+    Context createContext(String requestId = 'XXX') {
+        CognitoIdentity identity = Mock(CognitoIdentity)
+        ClientContext clientContext = Mock(ClientContext)
+        LambdaLogger logger = Mock(LambdaLogger)
         Stub(Context) {
-            getAwsRequestId() >> 'XXX'
-            getIdentity() >> Mock(CognitoIdentity)
-            getClientContext() >> Mock(ClientContext)
-            getClientContext() >> Mock(ClientContext)
-            getLogger() >> Mock(LambdaLogger)
+            getAwsRequestId() >> requestId
+            getIdentity() >> identity
+            getClientContext() >> clientContext
+            getLogger() >> logger
         }
     }
 }
