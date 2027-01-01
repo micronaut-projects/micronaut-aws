@@ -80,9 +80,6 @@ public class APIGatewayV2HTTPEventHandler extends ServletHttpHandler<APIGatewayV
         APIGatewayV2HTTPEvent request,
         APIGatewayV2HTTPResponse response
     ) {
-        // If you see cookies: [...] but no headers.cookie, the V2 Payload was not translated to a standard request
-        //log.info("=== RAW EVENT JSON: " + JsonMapper.createDefault().writeValueAsString(request));
-
         APIGatewayV2HTTPEventServletRequest<Object> exchange = new APIGatewayV2HTTPEventServletRequest<>(
             request,
             new APIGatewayV2HTTPResponseServletResponse<>(

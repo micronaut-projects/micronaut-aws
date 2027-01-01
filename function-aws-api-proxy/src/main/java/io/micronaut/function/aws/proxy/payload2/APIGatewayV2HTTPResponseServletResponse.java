@@ -53,7 +53,7 @@ public class APIGatewayV2HTTPResponseServletResponse<B> extends AbstractServletH
     public APIGatewayV2HTTPResponse getNativeResponse() {
         List<String> cookies = headers.getAll(HttpHeaders.SET_COOKIE);
         Map<String, List<String>> multiValueHeaders = MapCollapseUtils.getMultiHeaders(headers);
-        multiValueHeaders.remove(HttpHeaders.SET_COOKIE);
+        multiValueHeaders.keySet().removeIf(HttpHeaders.SET_COOKIE::equalsIgnoreCase);
 
         APIGatewayV2HTTPResponse.APIGatewayV2HTTPResponseBuilder apiGatewayV2HTTPResponseBuilder = APIGatewayV2HTTPResponse.builder()
             .withHeaders(MapCollapseUtils.collapse(multiValueHeaders))

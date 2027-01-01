@@ -182,6 +182,14 @@ class ApiGatewayV2Test {
             return rsp;
         }
 
+        @Get("/lowerCaseCookieHeader")
+        MutableHttpResponse<?> lowerCaseCookieHeader() {
+            NettyMutableHttpResponse<String> rsp = new NettyMutableHttpResponse<>(new DefaultMutableConversionService());
+            rsp.header(HttpHeaders.SET_COOKIE.toLowerCase(), "lower-case-cookie=lower-case-value");
+            rsp.body("cookie-response-body");
+            return rsp;
+        }
+
         @Get("/multiParameter")
         Map<String, Object> multiParameter(List<String> parameter1) {
             return Map.of("parameter1", parameter1);
@@ -380,6 +388,18 @@ class ApiGatewayV2Test {
             assertTrue(cookies.get(0).contains("cookie-num-1=cookie-val-1"));
             assertTrue(cookies.get(1).contains("cookie-num-2=cookie-val-2"));
 
+            assertEquals("cookie-response-body", response.getBody());
+        });
+    }
+
+    @Test
+    void lowerCaseSetCookieHeaderIsOnlyReturnedAsCookie() throws IOException {
+        String eventJson = getEventJson("/test/lambdaApiGateway/lowerCaseCookieHeader", "", "null");
+        executeTest(eventJson, response -> {
+            assertNotNull(response.getHeaders());
+            assertNull(response.getHeaders().get(HttpHeaders.SET_COOKIE.toLowerCase()));
+
+            assertEquals(List.of("lower-case-cookie=lower-case-value"), response.getCookies());
             assertEquals("cookie-response-body", response.getBody());
         });
     }
