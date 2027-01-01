@@ -829,8 +829,21 @@ public abstract class ApiGatewayServletRequest<T, REQ, RES> implements MutableSe
         if (withForm) {
             return getParametersFromBody(MapCollapseUtils.collapse(MapCollapseUtils.collapse(multi, single)));
         } else {
-            return new MapListOfStringAndMapStringMutableHttpParameters(conversionService, multi, single);
+            return createQueryParameters(single, multi);
         }
+    }
+
+    /**
+     * Creates the parameters of the query, which the request keeps for its lifetime, so that the parameters a filter
+     * adds are seen by the route. Adding a value to a name adds it to the values it has.
+     *
+     * @param single The query parameters with a single value
+     * @param multi  The query parameters with a list of values
+     * @return The mutable parameters of the query
+     */
+    @NonNull
+    protected MutableHttpParameters createQueryParameters(@NonNull Map<String, String> single, @NonNull Map<String, List<String>> multi) {
+        return new MapListOfStringAndMapStringMutableHttpParameters(conversionService, multi, single);
     }
 
     /**

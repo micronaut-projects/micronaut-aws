@@ -25,7 +25,6 @@ import io.micronaut.core.util.CollectionUtils;
 import io.micronaut.core.util.StringUtils;
 import io.micronaut.function.aws.proxy.ApiGatewayServletRequest;
 import io.micronaut.http.HttpHeaders;
-import io.micronaut.http.MediaType;
 import io.micronaut.http.MutableHttpHeaders;
 import io.micronaut.http.MutableHttpParameters;
 import io.micronaut.http.simple.SimpleHttpParameters;
@@ -37,11 +36,11 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.nio.charset.Charset;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Supplier;
 
 /**
  * Implementation of {@link ServletHttpRequest} for AWS API Gateway Proxy.
@@ -139,27 +138,50 @@ public final class APIGatewayV2HTTPEventServletRequest<B> extends ApiGatewayServ
     }
 
     /**
-     * @param queryStringParametersSupplier Query String parameters as a map with key string and value string
-     * @param multiQueryStringParametersSupplier Query String parameters as a map with key string and value list of strings
+     * Unlike the base class, a query parameter value with a comma is converted to a list on a comma delimiter.
+     * The base class keeps the parameters for the lifetime of the request, so that the parameters a filter adds are
+     * seen by the route.
+     *
+     * @param single The query parameters with a single value
+     * @param multi The query parameters with a list of values
      * @return Mutable HTTP parameters
      */
     @Override
     @NonNull
-    protected MutableHttpParameters getParameters(
-        @NonNull Supplier<Map<String, String>> queryStringParametersSupplier,
-        @NonNull Supplier<Map<String, List<String>>> multiQueryStringParametersSupplier
+    protected MutableHttpParameters createQueryParameters(
+        @NonNull Map<String, String> single,
+        @NonNull Map<String, List<String>> multi
     ) {
-        MediaType mediaType = getContentType().orElse(MediaType.APPLICATION_JSON_TYPE);
-        if (isFormSubmission(mediaType)) {
-            return super.getParameters(queryStringParametersSupplier, multiQueryStringParametersSupplier);
+        return QueryParameters.of(multi, conversionService);
+    }
+
+    /**
+     * Parameters that convert a value with a comma to a list, like {@link SimpleHttpParameters}, but whose
+     * {@link #add(CharSequence, List)} adds to the values of a name, like the parameters of the base class.
+     */
+    private static final class QueryParameters extends SimpleHttpParameters {
+
+        private final Map<CharSequence, List<String>> valuesMap;
+
+        private QueryParameters(Map<CharSequence, List<String>> valuesMap, ConversionService conversionService) {
+            super(valuesMap, conversionService);
+            this.valuesMap = valuesMap;
         }
 
-        // Unlike the base class, a query parameter value with a comma is converted to a list on a comma delimiter
-        Map<String, List<String>> parameters = multiQueryStringParametersSupplier.get();
-        Map<CharSequence, List<String>> charSeqMap = parameters == null ?
-            Collections.emptyMap() :
-            new LinkedHashMap<>(parameters);
-        return new SimpleHttpParameters(charSeqMap, conversionService);
+        private static QueryParameters of(Map<String, List<String>> multi, ConversionService conversionService) {
+            Map<CharSequence, List<String>> copy = new LinkedHashMap<>();
+            multi.forEach((name, values) -> copy.put(name, new ArrayList<>(values)));
+            return new QueryParameters(copy, conversionService);
+        }
+
+        @Override
+        public MutableHttpParameters add(CharSequence name, List<CharSequence> values) {
+            List<String> existing = valuesMap.computeIfAbsent(name.toString(), k -> new ArrayList<>());
+            for (CharSequence value : values) {
+                existing.add(value == null ? null : value.toString());
+            }
+            return this;
+        }
     }
 
     @Override
