@@ -58,10 +58,10 @@ public class DefaultLambdaContextFactory implements LambdaContextFactory {
 
     @Override
     public void registerSingletons(@NonNull Context context) {
-        lambdaContext.set(context);
-        lambdaLogger.set(context.getLogger());
-        clientContext.set(context.getClientContext());
-        cognitoIdentity.set(context.getIdentity());
+        lambdaContext.update(context);
+        lambdaLogger.update(context.getLogger());
+        clientContext.update(context.getClientContext());
+        cognitoIdentity.update(context.getIdentity());
     }
 
     /**
@@ -83,7 +83,7 @@ public class DefaultLambdaContextFactory implements LambdaContextFactory {
             this.type = type;
         }
 
-        synchronized void set(@Nullable T newInstance) {
+        synchronized void update(@Nullable T newInstance) {
             T previousInstance = instance.getAndSet(newInstance);
             if (newInstance == null) {
                 if (previousInstance != null && declaredByApplication) {
@@ -102,7 +102,7 @@ public class DefaultLambdaContextFactory implements LambdaContextFactory {
             }
         }
 
-        private T get() {
+        private T supply() {
             T currentInstance = instance.get();
             if (currentInstance == null) {
                 // never supply the instance of a previous invocation, the lookup fails with a NoSuchBeanException
@@ -124,7 +124,7 @@ public class DefaultLambdaContextFactory implements LambdaContextFactory {
                 .toList()
                 .forEach(beanContext::destroyBean);
             // not a singleton, so that the supplier is called for each lookup
-            RuntimeBeanDefinition.Builder<T> builder = RuntimeBeanDefinition.builder(type, this::get);
+            RuntimeBeanDefinition.Builder<T> builder = RuntimeBeanDefinition.builder(type, this::supply);
             if (!existing.isEmpty() && existing.stream().noneMatch(BeanDefinition::isPrimary)) {
                 // take precedence over the bean definitions registered programmatically
                 builder.qualifier(PrimaryQualifier.instance());
