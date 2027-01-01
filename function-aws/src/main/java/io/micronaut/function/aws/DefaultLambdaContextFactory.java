@@ -21,9 +21,13 @@ import com.amazonaws.services.lambda.runtime.Context;
 import com.amazonaws.services.lambda.runtime.LambdaLogger;
 import io.micronaut.context.BeanContext;
 import io.micronaut.context.RuntimeBeanDefinition;
+import io.micronaut.inject.BeanDefinition;
+import io.micronaut.inject.qualifiers.PrimaryQualifier;
 import org.jspecify.annotations.NonNull;
 import org.jspecify.annotations.Nullable;
 import jakarta.inject.Singleton;
+
+import java.util.Collection;
 
 /**
  * Registers a bean of type {@link Context}, which resolves to the Lambda Context of the current invocation.
@@ -84,16 +88,29 @@ public class DefaultLambdaContextFactory implements LambdaContextFactory {
             instance = newInstance;
             if (!registered) {
                 registered = true;
-                declaredByApplication = beanContext.containsBean(type);
-                if (!declaredByApplication) {
-                    // not a singleton, so that the supplier is called for each lookup
-                    beanContext.registerBeanDefinition(RuntimeBeanDefinition.of(type, () -> instance));
-                }
+                register();
             }
             if (declaredByApplication) {
                 // a second bean definition would make the bean ambiguous, replace the instance of the existing one
                 beanContext.registerSingleton(type, newInstance);
             }
+        }
+
+        private void register() {
+            Collection<BeanDefinition<T>> existing = beanContext.getBeanDefinitions(type);
+            declaredByApplication = existing.stream().anyMatch(definition -> !(definition instanceof RuntimeBeanDefinition<?>));
+            if (declaredByApplication) {
+                return;
+            }
+            if (!existing.isEmpty()) {
+                // an instance registered programmatically is looked up before any bean definition
+                beanContext.getBeanRegistrations(type).forEach(beanContext::destroyBean);
+            }
+            // Not a singleton, so that the supplier is called for each lookup.
+            // Primary, to take precedence over a bean definition registered programmatically.
+            beanContext.registerBeanDefinition(RuntimeBeanDefinition.builder(type, () -> instance)
+                .qualifier(PrimaryQualifier.instance())
+                .build());
         }
     }
 }

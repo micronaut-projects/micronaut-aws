@@ -19,7 +19,7 @@ import io.micronaut.context.annotation.DefaultImplementation;
 import org.jspecify.annotations.NonNull;
 
 /**
- * Register Lambda Context singletons for the current Handler execution.
+ * Registers the Lambda Context beans for the current Handler execution.
  * @author Sergio del Amo
  * @since 3.2.2
  */
@@ -27,7 +27,8 @@ import org.jspecify.annotations.NonNull;
 @FunctionalInterface
 public interface LambdaContextFactory {
     /**
-     * Registers Lambda Context as a singleton.
+     * Makes the Lambda Context of the current invocation available as a bean. Look the bean up for each invocation,
+     * because the instance changes.
      * @param lambdaContext Lambda Context
      */
     void registerSingletons(@NonNull Context lambdaContext);

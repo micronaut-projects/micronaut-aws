@@ -136,6 +136,26 @@ class LambdaContextSpec extends Specification {
         handler.close()
     }
 
+    void "the invocation's Lambda Context is resolved if a Context was registered programmatically"() {
+        given:
+        MicronautRequestHandler handler = new LambdaContextSpecHandler(ApplicationContext.builder()
+                .properties(["spec.name": "LambdaContextSpec"]))
+        handler.applicationContext.registerSingleton(Context, createContext("registered"))
+
+        when:
+        List<String> results = (1..50).collect { handler.handleRequest("Foo", createContext("request-" + it)) }
+
+        then:
+        results == (1..50).collect { "request-" + it }
+        handler.applicationContext.getBean(Context).awsRequestId == "request-50"
+
+        and: 'the one registered programmatically, and the one of the invocations'
+        handler.applicationContext.getBeanDefinitions(Context).size() == 2
+
+        cleanup:
+        handler.close()
+    }
+
     @Requires(property = "declare.context", value = "true")
     @Factory
     static class DeclaredContextFactory {
