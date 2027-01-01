@@ -15,6 +15,7 @@ import io.micronaut.http.MutableHttpResponse;
 import io.micronaut.http.annotation.Body;
 import io.micronaut.http.annotation.Controller;
 import io.micronaut.http.annotation.Filter;
+import io.micronaut.http.annotation.Get;
 import io.micronaut.http.annotation.Post;
 import io.micronaut.http.filter.HttpServerFilter;
 import io.micronaut.http.filter.ServerFilterChain;
@@ -93,6 +94,16 @@ class APIGatewayV2HTTPEventRequestChangesTest {
         assertEquals("hello", response.getHeaders().get(VIEW));
     }
 
+    @Test
+    void aParameterAFilterAddsToAGetRequestIsSeenByTheRoute() {
+        APIGatewayV2HTTPEvent event = event("/changes/get", "q=query", MediaType.TEXT_PLAIN, null);
+        event.getRequestContext().getHttp().setMethod("GET");
+        APIGatewayV2HTTPResponse response = handle(event);
+        assertEquals(200, response.getStatusCode());
+        // the parameters of the request are kept, so the parameter of the filter is there for the route
+        assertEquals("query|value", response.getBody());
+    }
+
     private static APIGatewayV2HTTPEvent event(String path, String query, String contentType, String body) {
         APIGatewayV2HTTPEvent event = new APIGatewayV2HTTPEvent();
         event.setVersion("2.0");
@@ -149,6 +160,16 @@ class APIGatewayV2HTTPEventRequestChangesTest {
     }
 
     @Requires(property = "spec.name", value = SPEC_NAME)
+    @Filter("/changes/get")
+    static class AddParameterFilter implements HttpServerFilter {
+        @Override
+        public Publisher<MutableHttpResponse<?>> doFilter(HttpRequest<?> request, ServerFilterChain chain) {
+            ((MutableHttpRequest<?>) request).getParameters().add("added", "value");
+            return chain.proceed(request);
+        }
+    }
+
+    @Requires(property = "spec.name", value = SPEC_NAME)
     @Filter("/changes/twice")
     static class MutateTwiceFilter implements HttpServerFilter {
         @Override
@@ -193,6 +214,11 @@ class APIGatewayV2HTTPEventRequestChangesTest {
         @Post(value = "/parameters", consumes = MediaType.ALL)
         String parameters(HttpRequest<?> request) {
             return new TreeSet<>(request.getParameters().names()) + "|" + request.getParameters().get("added");
+        }
+
+        @Get("/get")
+        String get(HttpRequest<?> request) {
+            return request.getParameters().get("q") + "|" + request.getParameters().get("added");
         }
 
         @Post(value = "/twice", consumes = MediaType.ALL)

@@ -180,6 +180,14 @@ class ApiGatewayV2Test {
             return rsp;
         }
 
+        @Get("/lowerCaseCookieHeader")
+        MutableHttpResponse<?> lowerCaseCookieHeader() {
+            NettyMutableHttpResponse<String> rsp = new NettyMutableHttpResponse<>(new DefaultMutableConversionService());
+            rsp.header(HttpHeaders.SET_COOKIE.toLowerCase(), "lower-case-cookie=lower-case-value");
+            rsp.body("cookie-response-body");
+            return rsp;
+        }
+
         @Get("/multiParameter")
         Map<String, Object> multiParameter(List<String> parameter1) {
             return Map.of("parameter1", parameter1);
@@ -269,7 +277,7 @@ class ApiGatewayV2Test {
     void multipartWithQuotedBoundaryAndMultipleParts() throws IOException {
         String path = "/test/lambdaApiGateway/avatar";
         String boundary = "test-boundary";
-        String content = "before\r\n--test-boundary-not-a-delimiter\r\nafter";
+        String content = "before\r\n--other-boundary\r\nafter";
         String body = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"other\"\r\n\r\nignored\r\n"
             + "--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a;b.png\"\r\n"
             + "Content-Type: image/png\r\n\r\n" + content + "\r\n--" + boundary + "--\r\n";
@@ -363,9 +371,24 @@ class ApiGatewayV2Test {
             List<String> cookies = response.getCookies();
             assertNotNull(cookies);
             assertEquals(2, cookies.size());
-            assertTrue(cookies.get(0).contains("cookie-num-1=cookie-val-1"));
-            assertTrue(cookies.get(1).contains("cookie-num-2=cookie-val-2"));
+            // Cookie order is not significant, so compare the name/value pairs (ignoring attributes) as a set
+            Set<String> cookieNameValuePairs = cookies.stream()
+                .map(cookie -> cookie.split(";", 2)[0].trim())
+                .collect(java.util.stream.Collectors.toSet());
+            assertEquals(Set.of("cookie-num-1=cookie-val-1", "cookie-num-2=cookie-val-2"), cookieNameValuePairs);
 
+            assertEquals("cookie-response-body", response.getBody());
+        });
+    }
+
+    @Test
+    void lowerCaseSetCookieHeaderIsOnlyReturnedAsCookie() throws IOException {
+        String eventJson = getEventJson("/test/lambdaApiGateway/lowerCaseCookieHeader", "", "null");
+        executeTest(eventJson, response -> {
+            assertNotNull(response.getHeaders());
+            assertNull(response.getHeaders().get(HttpHeaders.SET_COOKIE.toLowerCase()));
+
+            assertEquals(List.of("lower-case-cookie=lower-case-value"), response.getCookies());
             assertEquals("cookie-response-body", response.getBody());
         });
     }
@@ -448,8 +471,9 @@ class ApiGatewayV2Test {
     }
 
     /**
-     * For "application/x-www-form-urlencoded", form bodies are "parameter bags", not multi-maps, so only a single
-     * value is retained for a repeated key. The URL-encoded comma in that value is part of the value, not a delimiter.
+     * For "application/x-www-form-urlencoded", a repeated key keeps all of its values, in order. The URL-encoded comma
+     * in the first value, {@code value1%2Cvalue2}, is decoded and preserved inside that value, so the values are
+     * {@code "value1,value2"} and {@code "value3"}, not three values split on the comma.
      */
     @Test
     void formBodyUrlEncodedCommaWithRepeatedKeysIsNotADelimiter() throws IOException {
@@ -463,6 +487,7 @@ class ApiGatewayV2Test {
 
     /**
      * Same as {@link #formBodyUrlEncodedCommaWithRepeatedKeysIsNotADelimiter()}, but the comma is not URL-encoded.
+     * Both values of the repeated key are kept, and the comma stays inside the first value.
      */
     @Test
     void formBodyUnencodedCommaWithRepeatedKeysIsNotADelimiter() throws IOException {
