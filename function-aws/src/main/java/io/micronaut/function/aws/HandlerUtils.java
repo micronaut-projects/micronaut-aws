@@ -31,7 +31,7 @@ public final class HandlerUtils {
     }
 
     /**
-     * It uses {@link LambdaContextFactory} to registers Lambda Context beans as singletons in the bean context.
+     * It uses {@link LambdaContextFactory} to make the beans of the current Lambda Context available in the bean context.
      * It uses {@link DiagnosticInfoPopulator} to populate the MDC context with Lambda Context values.
      *
      * @param applicationContextProvider Application Context Provider
