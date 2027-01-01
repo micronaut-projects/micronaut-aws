@@ -28,6 +28,7 @@ import org.jspecify.annotations.Nullable;
 import jakarta.inject.Singleton;
 
 import java.util.Collection;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Registers a bean of type {@link Context}, which resolves to the Lambda Context of the current invocation.
@@ -72,7 +73,7 @@ public class DefaultLambdaContextFactory implements LambdaContextFactory {
     private static final class InvocationBean<T> {
         private final BeanContext beanContext;
         private final Class<T> type;
-        private volatile @Nullable T instance;
+        private final AtomicReference<@Nullable T> instance = new AtomicReference<>();
         private boolean registered;
         private boolean declaredByApplication;
 
@@ -85,7 +86,7 @@ public class DefaultLambdaContextFactory implements LambdaContextFactory {
             if (newInstance == null) {
                 return;
             }
-            instance = newInstance;
+            instance.set(newInstance);
             if (!registered) {
                 registered = true;
                 register();
@@ -109,7 +110,7 @@ public class DefaultLambdaContextFactory implements LambdaContextFactory {
                 .toList()
                 .forEach(beanContext::destroyBean);
             // not a singleton, so that the supplier is called for each lookup
-            RuntimeBeanDefinition.Builder<T> builder = RuntimeBeanDefinition.builder(type, () -> instance);
+            RuntimeBeanDefinition.Builder<T> builder = RuntimeBeanDefinition.builder(type, instance::get);
             if (!existing.isEmpty() && existing.stream().noneMatch(BeanDefinition::isPrimary)) {
                 // take precedence over the bean definitions registered programmatically
                 builder.qualifier(PrimaryQualifier.instance());
