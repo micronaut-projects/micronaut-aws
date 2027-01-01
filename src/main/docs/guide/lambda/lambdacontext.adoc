@@ -10,6 +10,6 @@ If present in the Lambda Context, the following beans are registered, and you ca
 
 Use a `BeanProvider`, and call `get()` while you handle the invocation, because the instances change with each invocation.
 
-If only some invocations have one of the optional values, read it from the `Context` instead, for example with `context.get().getIdentity()`, which returns `null` if there is none. Once an invocation had a value, `isPresent()` returns `true`, and `get()` throws a `NoSuchBeanException` during an invocation without it.
+If only some invocations have one of the optional values, read it from the `Context` instead, for example with `context.get().getIdentity()`, which returns `null` if there is none. Once an invocation had a value, `isPresent()` returns `true`, and `get()` throws a `NoSuchBeanException` during an invocation without it, unless the application declares a bean of that type, which is then returned.
 
 NOTE: If you register a `@Primary` `Context` yourself with `BeanContext.registerSingleton`, it takes precedence over the Lambda Context of the current invocation.
