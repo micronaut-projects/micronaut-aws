@@ -4,10 +4,14 @@ import com.amazonaws.services.lambda.runtime.*
 import io.micronaut.context.ApplicationContext
 import io.micronaut.context.ApplicationContextBuilder
 import io.micronaut.context.BeanProvider
+import io.micronaut.context.LifeCycle
+import io.micronaut.context.RuntimeBeanDefinition
 import io.micronaut.context.annotation.Any
 import io.micronaut.context.annotation.Factory
 import io.micronaut.context.annotation.Requires
 import io.micronaut.core.annotation.NonNull
+import io.micronaut.inject.qualifiers.PrimaryQualifier
+import io.micronaut.inject.qualifiers.Qualifiers
 import jakarta.inject.Inject
 import jakarta.inject.Singleton
 import spock.lang.Specification
@@ -154,6 +158,61 @@ class LambdaContextSpec extends Specification {
 
         cleanup:
         handler.close()
+    }
+
+    void "a qualified Context registered programmatically is left alone"() {
+        given:
+        MicronautRequestHandler handler = new LambdaContextSpecHandler(ApplicationContext.builder()
+                .properties(["spec.name": "LambdaContextSpec"]))
+        ClosableContext named = new ClosableContext()
+        boolean lazyInstantiated = false
+        handler.applicationContext.registerSingleton(Context, named, Qualifiers.byName("named"))
+        handler.applicationContext.registerBeanDefinition(RuntimeBeanDefinition.builder(Context, () -> {
+            lazyInstantiated = true
+            new DeclaredContext()
+        }).singleton(true).named("lazy").build())
+
+        when:
+        List<String> results = (1..5).collect { handler.handleRequest("Foo", createContext("request-" + it)) }
+
+        then:
+        results == (1..5).collect { "request-" + it }
+        handler.applicationContext.getBean(Context, Qualifiers.byName("named")).is(named)
+        !named.stopped
+        !lazyInstantiated
+        handler.applicationContext.getBeanDefinitions(Context).size() == 3
+
+        cleanup:
+        handler.close()
+    }
+
+    void "a primary Context registered programmatically takes precedence"() {
+        given:
+        MicronautRequestHandler handler = new LambdaContextSpecHandler(ApplicationContext.builder()
+                .properties(["spec.name": "LambdaContextSpec"]))
+        handler.applicationContext.registerSingleton(Context, new DeclaredContext(), PrimaryQualifier.instance())
+
+        expect:
+        (1..5).collect { handler.handleRequest("Foo", createContext("request-" + it)) } == ["declared"] * 5
+        handler.applicationContext.getBeanDefinitions(Context).size() == 2
+
+        cleanup:
+        handler.close()
+    }
+
+    static class ClosableContext extends DeclaredContext implements LifeCycle<ClosableContext> {
+        boolean stopped
+
+        @Override
+        boolean isRunning() {
+            !stopped
+        }
+
+        @Override
+        ClosableContext stop() {
+            stopped = true
+            this
+        }
     }
 
     @Requires(property = "declare.context", value = "true")

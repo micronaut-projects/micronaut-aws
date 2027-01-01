@@ -102,15 +102,19 @@ public class DefaultLambdaContextFactory implements LambdaContextFactory {
             if (declaredByApplication) {
                 return;
             }
-            if (!existing.isEmpty()) {
-                // an instance registered programmatically is looked up before any bean definition
-                beanContext.getBeanRegistrations(type).forEach(beanContext::destroyBean);
+            // An instance registered programmatically is looked up before any bean definition, so remove it.
+            // Qualified instances are left alone, because they are not what an unqualified lookup returns.
+            beanContext.getActiveBeanRegistrations(type).stream()
+                .filter(registration -> registration.getBeanDefinition().getDeclaredQualifier() == null)
+                .toList()
+                .forEach(beanContext::destroyBean);
+            // not a singleton, so that the supplier is called for each lookup
+            RuntimeBeanDefinition.Builder<T> builder = RuntimeBeanDefinition.builder(type, () -> instance);
+            if (!existing.isEmpty() && existing.stream().noneMatch(BeanDefinition::isPrimary)) {
+                // take precedence over the bean definitions registered programmatically
+                builder.qualifier(PrimaryQualifier.instance());
             }
-            // Not a singleton, so that the supplier is called for each lookup.
-            // Primary, to take precedence over a bean definition registered programmatically.
-            beanContext.registerBeanDefinition(RuntimeBeanDefinition.builder(type, () -> instance)
-                .qualifier(PrimaryQualifier.instance())
-                .build());
+            beanContext.registerBeanDefinition(builder.build());
         }
     }
 }
