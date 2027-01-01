@@ -100,6 +100,21 @@ class LambdaCompletedFileUploadBinderTest {
     }
 
     @Test
+    void readsMaximumFileSizeWithUnitSuffix() throws IOException {
+        // 1KB is 1024 bytes, converted from the setting like the rest of the server configuration
+        Map<String, Object> config = Map.of("micronaut.server.multipart.max-file-size", "1KB");
+        assertEquals(200, execute("multipart/form-data; boundary=b", fileOfSize(1024), config).getStatusCode());
+        assertEquals(413, execute("multipart/form-data; boundary=b", fileOfSize(1025), config).getStatusCode());
+    }
+
+    private static byte[] fileOfSize(int size) {
+        byte[] content = new byte[size];
+        Arrays.fill(content, (byte) 'a');
+        return multipart("b",
+            "--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.png\"\r\n\r\n", content, "\r\n--b--\r\n");
+    }
+
+    @Test
     void enforcesMaximumNumberOfParts() throws IOException {
         // the limits of the reader of the form decoding: at most 128 parts
         assertEquals(200, execute("multipart/form-data; boundary=b", partsThenFile(127, ""), Map.of()).getStatusCode());
