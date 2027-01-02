@@ -207,8 +207,8 @@ loadScripts(document, 'script');</script>
 <div class="horizontal-scroll">
 <div class="member-signature"><span class="annotations">@Bean(preDestroy="close")
 @Singleton
-@Requires(property="software.amazon.awssdk.http.service.impl",
-          notEquals="software.amazon.awssdk.http.urlconnection.UrlConnectionSdkHttpService")
+@Requires(missingProperty="software.amazon.awssdk.http.service.impl")
+@Retain(invalidatedBy="aws.apache-client")
 </span><span class="modifiers">public</span>&nbsp;<span class="return-type">software.amazon.awssdk.http.SdkHttpClient</span>&nbsp;<span class="element-name">apacheClient</span><wbr><span class="parameters">(<a href="ApacheClientConfiguration.html" title="class in io.micronaut.aws.sdk.v2.client.apache">ApacheClientConfiguration</a>&nbsp;configuration)</span></div>
 <dl class="notes">
 <dt>Parameters:</dt>
@@ -227,6 +227,7 @@ loadScripts(document, 'script');</script>
 @Singleton
 @Requires(property="software.amazon.awssdk.http.service.impl",
           value="software.amazon.awssdk.http.apache.ApacheSdkHttpService")
+@Retain(invalidatedBy="aws.apache-client")
 </span><span class="modifiers">public</span>&nbsp;<span class="return-type">software.amazon.awssdk.http.SdkHttpClient</span>&nbsp;<span class="element-name">systemPropertyClient</span><wbr><span class="parameters">(<a href="ApacheClientConfiguration.html" title="class in io.micronaut.aws.sdk.v2.client.apache">ApacheClientConfiguration</a>&nbsp;configuration)</span></div>
 <dl class="notes">
 <dt>Parameters:</dt>

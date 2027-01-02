@@ -272,6 +272,7 @@ Subclasses may want to override this method and annotate it with <code>@Singleto
 <div class="member-signature"><span class="annotations">@Requires(missingBeans=software.amazon.awssdk.services.servicediscovery.ServiceDiscoveryClient.class)
 @Bean(preDestroy="close")
 @Singleton
+@Retain(invalidatedBy="aws")
 </span><span class="modifiers">public</span>&nbsp;<span class="return-type">software.amazon.awssdk.services.servicediscovery.ServiceDiscoveryClient</span>&nbsp;<span class="element-name">syncClient</span><wbr><span class="parameters">(software.amazon.awssdk.services.servicediscovery.ServiceDiscoveryClientBuilder&nbsp;builder)</span></div>
 <div class="block"><span class="description-from-type-label">Description copied from class:&nbsp;<code><a href="../AwsClientFactory.html#syncClient(SB)">AwsClientFactory</a></code></span></div>
 <div class="block">Creates the sync client. It requires a bean of type <code>SB</code>.</div>
@@ -321,6 +322,7 @@ Subclasses may want to override this method and annotate it with <code>@Singleto
 <div class="member-signature"><span class="annotations">@Requires(missingBeans=software.amazon.awssdk.services.servicediscovery.ServiceDiscoveryAsyncClient.class) @Requires(beans=software.amazon.awssdk.http.async.SdkAsyncHttpClient.class)
 @Bean(preDestroy="close")
 @Singleton
+@Retain(invalidatedBy="aws")
 </span><span class="modifiers">public</span>&nbsp;<span class="return-type">software.amazon.awssdk.services.servicediscovery.ServiceDiscoveryAsyncClient</span>&nbsp;<span class="element-name">asyncClient</span><wbr><span class="parameters">(software.amazon.awssdk.services.servicediscovery.ServiceDiscoveryAsyncClientBuilder&nbsp;builder)</span></div>
 <div class="block"><span class="description-from-type-label">Description copied from class:&nbsp;<code><a href="../AwsClientFactory.html#asyncClient(AB)">AwsClientFactory</a></code></span></div>
 <div class="block">Creates the async client. It requires a bean of type <code>AB</code>.</div>

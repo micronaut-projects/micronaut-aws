@@ -274,6 +274,7 @@ Subclasses may want to override this method and annotate it with <code>@Singleto
 <div class="horizontal-scroll">
 <div class="member-signature"><span class="annotations">@Bean(preDestroy="close")
 @Singleton
+@Retain(invalidatedBy="aws")
 </span><span class="modifiers">public</span>&nbsp;<span class="return-type">software.amazon.awssdk.services.cloudwatchlogs.CloudWatchLogsClient</span>&nbsp;<span class="element-name">syncClient</span><wbr><span class="parameters">(software.amazon.awssdk.services.cloudwatchlogs.CloudWatchLogsClientBuilder&nbsp;builder)</span></div>
 <div class="block"><span class="description-from-type-label">Description copied from class:&nbsp;<code><a href="../AwsClientFactory.html#syncClient(SB)">AwsClientFactory</a></code></span></div>
 <div class="block">Creates the sync client. It requires a bean of type <code>SB</code>.</div>
@@ -323,6 +324,7 @@ Subclasses may want to override this method and annotate it with <code>@Singleto
 <div class="member-signature"><span class="annotations">@Bean(preDestroy="close")
 @Singleton
 @Requires(beans=software.amazon.awssdk.http.async.SdkAsyncHttpClient.class)
+@Retain(invalidatedBy="aws")
 </span><span class="modifiers">public</span>&nbsp;<span class="return-type">software.amazon.awssdk.services.cloudwatchlogs.CloudWatchLogsAsyncClient</span>&nbsp;<span class="element-name">asyncClient</span><wbr><span class="parameters">(software.amazon.awssdk.services.cloudwatchlogs.CloudWatchLogsAsyncClientBuilder&nbsp;builder)</span></div>
 <div class="block"><span class="description-from-type-label">Description copied from class:&nbsp;<code><a href="../AwsClientFactory.html#asyncClient(AB)">AwsClientFactory</a></code></span></div>
 <div class="block">Creates the async client. It requires a bean of type <code>AB</code>.</div>

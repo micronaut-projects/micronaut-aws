@@ -227,6 +227,7 @@ loadScripts(document, 'script');</script>
 <div class="horizontal-scroll">
 <div class="member-signature"><span class="annotations">@Bean(preDestroy="close")
 @Singleton
+@Retain(invalidatedBy="aws.netty-client")
 </span><span class="modifiers">public</span>&nbsp;<span class="return-type">software.amazon.awssdk.http.async.SdkAsyncHttpClient</span>&nbsp;<span class="element-name">nettyClient</span><wbr><span class="parameters">(<a href="NettyClientConfiguration.html" title="class in io.micronaut.aws.sdk.v2.client.netty">NettyClientConfiguration</a>&nbsp;configuration)</span></div>
 <dl class="notes">
 <dt>Parameters:</dt>
@@ -245,6 +246,7 @@ loadScripts(document, 'script');</script>
 @Singleton
 @Requires(property="software.amazon.awssdk.http.async.service.impl",
           value="software.amazon.awssdk.http.nio.netty.NettySdkAsyncHttpService")
+@Retain(invalidatedBy="aws.netty-client")
 </span><span class="modifiers">public</span>&nbsp;<span class="return-type">software.amazon.awssdk.http.async.SdkAsyncHttpClient</span>&nbsp;<span class="element-name">systemPropertyClient</span><wbr><span class="parameters">(<a href="NettyClientConfiguration.html" title="class in io.micronaut.aws.sdk.v2.client.netty">NettyClientConfiguration</a>&nbsp;configuration)</span></div>
 <dl class="notes">
 <dt>Parameters:</dt>

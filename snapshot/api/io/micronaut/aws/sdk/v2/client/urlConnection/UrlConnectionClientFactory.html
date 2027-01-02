@@ -233,6 +233,7 @@ loadScripts(document, 'script');</script>
 <div class="member-signature"><span class="annotations">@Bean(preDestroy="close")
 @Singleton
 @Requires(missingBeans=software.amazon.awssdk.http.SdkHttpClient.class)
+@Retain(invalidatedBy="aws.url-connection-client")
 </span><span class="modifiers">public</span>&nbsp;<span class="return-type">software.amazon.awssdk.http.SdkHttpClient</span>&nbsp;<span class="element-name">urlConnectionClient</span><wbr><span class="parameters">(<a href="UrlConnectionClientConfiguration.html" title="class in io.micronaut.aws.sdk.v2.client.urlConnection">UrlConnectionClientConfiguration</a>&nbsp;configuration)</span></div>
 <div class="block">Creates an <code>UrlConnectionHttpClient</code> client if there are no other clients configured.</div>
 <dl class="notes">
@@ -252,6 +253,7 @@ loadScripts(document, 'script');</script>
 @Singleton
 @Requires(property="software.amazon.awssdk.http.service.impl",
           value="software.amazon.awssdk.http.urlconnection.UrlConnectionSdkHttpService")
+@Retain(invalidatedBy="aws.url-connection-client")
 </span><span class="modifiers">public</span>&nbsp;<span class="return-type">software.amazon.awssdk.http.SdkHttpClient</span>&nbsp;<span class="element-name">systemPropertyClient</span><wbr><span class="parameters">(<a href="UrlConnectionClientConfiguration.html" title="class in io.micronaut.aws.sdk.v2.client.urlConnection">UrlConnectionClientConfiguration</a>&nbsp;configuration)</span></div>
 <div class="block">Creates an <code>UrlConnectionHttpClient</code> client if the system property <a href="#HTTP_SERVICE_IMPL">"software.amazon.awssdk.http.service.impl"</a> is set to
 <a href="#URL_CONNECTION_SDK_HTTP_SERVICE">"software.amazon.awssdk.http.urlconnection.UrlConnectionSdkHttpService"</a>.</div>

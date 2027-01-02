@@ -56,9 +56,15 @@ loadScripts(document, 'script');</script>
 <li><a href="#field-summary" tabindex="0">Field Summary</a></li>
 <li><a href="#constructor-summary" tabindex="0">Constructor Summary</a></li>
 <li><a href="#method-summary" tabindex="0">Method Summary</a></li>
+<li><a href="#field-detail" tabindex="0">Field Details</a>
+<ol class="toc-list">
+<li><a href="#TRUST_ALB_OIDC_IDENTITY_HEADER" tabindex="0">TRUST_ALB_OIDC_IDENTITY_HEADER</a></li>
+</ol>
+</li>
 <li><a href="#constructor-detail" tabindex="0">Constructor Details</a>
 <ol class="toc-list">
 <li><a href="#%3Cinit%3E()" tabindex="0">MicronautLambdaAuthenticationFetcher()</a></li>
+<li><a href="#%3Cinit%3E(boolean)" tabindex="0">MicronautLambdaAuthenticationFetcher(boolean)</a></li>
 </ol>
 </li>
 <li><a href="#method-detail" tabindex="0">Method Details</a>
@@ -88,7 +94,13 @@ loadScripts(document, 'script');</script>
 </span><span class="modifiers">public class </span><span class="element-name type-name-label">MicronautLambdaAuthenticationFetcher</span>
 <span class="extends-implements">extends <a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/Object.html" title="class or interface in java.lang" class="external-link">Object</a>
 implements io.micronaut.security.filters.AuthenticationFetcher&lt;io.micronaut.http.HttpRequest&lt;?&gt;&gt;</span></div>
-<div class="block">An authentication fetcher for Request Context Authorizer.</div>
+<div class="block">An authentication fetcher for Request Context Authorizer.
+
+<p>An API Gateway request (payload v1 or v2) is authenticated with the claims of the authorizer of its event.
+An Application Load Balancer request is authenticated with its <code>x-amzn-oidc-identity</code> header only if
+<a href="#TRUST_ALB_OIDC_IDENTITY_HEADER">"aws.lambda.alb.trust-oidc-identity-header"</a> is <code>true</code>: only a load balancer with an <code>authenticate-oidc</code>
+action sets that header, otherwise the client's value is passed through. No other request is authenticated with
+the header.</p></div>
 <dl class="notes">
 <dt>Since:</dt>
 <dd>4.0.0</dd>
@@ -103,6 +115,17 @@ implements io.micronaut.security.filters.AuthenticationFetcher&lt;io.micronaut.h
 <li>
 <section class="field-summary" id="field-summary">
 <h2>Field Summary</h2>
+<div class="caption"><span>Fields</span></div>
+<div class="summary-table three-column-summary">
+<div class="table-header col-first">Modifier and Type</div>
+<div class="table-header col-second">Field</div>
+<div class="table-header col-last">Description</div>
+<div class="col-first even-row-color"><code>static final <a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html" title="class or interface in java.lang" class="external-link">String</a></code></div>
+<div class="col-second even-row-color"><code><a href="#TRUST_ALB_OIDC_IDENTITY_HEADER" class="member-name-link">TRUST_ALB_OIDC_IDENTITY_HEADER</a></code></div>
+<div class="col-last even-row-color">
+<div class="block">Whether to authenticate an Application Load Balancer request with its <code>x-amzn-oidc-identity</code> header.</div>
+</div>
+</div>
 <div class="inherited-list">
 <h3 id="fields-inherited-from-class-io.micronaut.core.order.Ordered">Fields inherited from interface&nbsp;io.micronaut.core.order.Ordered</h3>
 <code>HIGHEST_PRECEDENCE, LOWEST_PRECEDENCE</code></div>
@@ -117,7 +140,11 @@ implements io.micronaut.security.filters.AuthenticationFetcher&lt;io.micronaut.h
 <div class="table-header col-first">Constructor</div>
 <div class="table-header col-last">Description</div>
 <div class="col-constructor-name even-row-color"><code><a href="#%3Cinit%3E()" class="member-name-link">MicronautLambdaAuthenticationFetcher</a>()</code></div>
-<div class="col-last even-row-color">&nbsp;</div>
+<div class="col-last even-row-color">
+<div class="block">Creates a fetcher that never authenticates a request with its <code>x-amzn-oidc-identity</code> header.</div>
+</div>
+<div class="col-constructor-name odd-row-color"><code><a href="#%3Cinit%3E(boolean)" class="member-name-link">MicronautLambdaAuthenticationFetcher</a><wbr>(boolean&nbsp;trustAlbOidcIdentityHeader)</code></div>
+<div class="col-last odd-row-color">&nbsp;</div>
 </div>
 </section>
 </li>
@@ -150,6 +177,35 @@ implements io.micronaut.security.filters.AuthenticationFetcher&lt;io.micronaut.h
 </section>
 <section class="details">
 <ul class="details-list">
+<!-- ============ FIELD DETAIL =========== -->
+<li>
+<section class="field-details" id="field-detail">
+<h2>Field Details</h2>
+<ul class="member-list">
+<li>
+<section class="detail" id="TRUST_ALB_OIDC_IDENTITY_HEADER">
+<h3>TRUST_ALB_OIDC_IDENTITY_HEADER</h3>
+<div class="horizontal-scroll">
+<div class="member-signature"><span class="modifiers">public static final</span>&nbsp;<span class="return-type"><a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/String.html" title="class or interface in java.lang" class="external-link">String</a></span>&nbsp;<span class="element-name">TRUST_ALB_OIDC_IDENTITY_HEADER</span></div>
+<div class="block">Whether to authenticate an Application Load Balancer request with its <code>x-amzn-oidc-identity</code> header.
+Enable it only if every load balancer that invokes the function has an <code>authenticate-oidc</code> action and
+nothing else can invoke the function with an Application Load Balancer event. Default <code>false</code>.</div>
+<dl class="notes">
+<dt>Since:</dt>
+<dd>5.1.2</dd>
+<dt>See Also:</dt>
+<dd>
+<ul class="tag-list">
+<li><a href="../../../../../../constant-values.html#io.micronaut.function.aws.proxy.security.MicronautLambdaAuthenticationFetcher.TRUST_ALB_OIDC_IDENTITY_HEADER">Constant Field Values</a></li>
+</ul>
+</dd>
+</dl>
+</div>
+</section>
+</li>
+</ul>
+</section>
+</li>
 <!-- ========= CONSTRUCTOR DETAIL ======== -->
 <li>
 <section class="constructor-details" id="constructor-detail">
@@ -160,6 +216,24 @@ implements io.micronaut.security.filters.AuthenticationFetcher&lt;io.micronaut.h
 <h3>MicronautLambdaAuthenticationFetcher</h3>
 <div class="horizontal-scroll">
 <div class="member-signature"><span class="modifiers">public</span>&nbsp;<span class="element-name">MicronautLambdaAuthenticationFetcher</span>()</div>
+<div class="block">Creates a fetcher that never authenticates a request with its <code>x-amzn-oidc-identity</code> header.</div>
+</div>
+</section>
+</li>
+<li>
+<section class="detail" id="&lt;init&gt;(boolean)">
+<h3>MicronautLambdaAuthenticationFetcher</h3>
+<div class="horizontal-scroll">
+<div class="member-signature"><span class="annotations">@Inject
+</span><span class="modifiers">public</span>&nbsp;<span class="element-name">MicronautLambdaAuthenticationFetcher</span><wbr><span class="parameters">(@Property(name="aws.lambda.alb.trust-oidc-identity-header",defaultValue="false")
+ boolean&nbsp;trustAlbOidcIdentityHeader)</span></div>
+<dl class="notes">
+<dt>Parameters:</dt>
+<dd><code>trustAlbOidcIdentityHeader</code> - Whether to authenticate an Application Load Balancer request with its
+                                  <code>x-amzn-oidc-identity</code> header</dd>
+<dt>Since:</dt>
+<dd>5.1.2</dd>
+</dl>
 </div>
 </section>
 </li>
