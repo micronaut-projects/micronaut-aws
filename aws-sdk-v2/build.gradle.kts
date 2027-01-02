@@ -1,3 +1,5 @@
+import io.micronaut.internal.aws.tasks.CompleteConfigurationPropertiesAction
+
 plugins {
     id("io.micronaut.build.internal.aws-module")
 }
@@ -46,4 +48,9 @@ dependencies {
 
     testRuntimeOnly(mn.snakeyaml)
     testRuntimeOnly(mn.micronaut.jackson.databind)
+}
+
+// The Apache HttpClient 4.x and 5.x builders share a prefix, and so do the two CRT builders
+tasks.named("compileJava") {
+    doLast(CompleteConfigurationPropertiesAction())
 }
