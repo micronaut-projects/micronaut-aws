@@ -9,6 +9,11 @@ both a no-arg and a one-arg constructor, the latter being used to inject the tes
 
 snippet::io.micronaut.docs.function.aws.test.SampleRequestHandler[tags="clazz"]
 
+[.multi-language-text.lang-scala]
+--
+NOTE: A secondary constructor in Scala can only call another constructor of its own class, not one of the superclass. The no-argument constructor therefore builds the application context for Lambda with api:function.aws.LambdaApplicationContextBuilder[], as the superclass does.
+--
+
 Example usage:
 
 snippet::io.micronaut.docs.function.aws.test.RequestHandlerTest[tags="clazz"]
